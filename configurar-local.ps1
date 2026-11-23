@@ -39,9 +39,11 @@ try {
         throw 'Docker Compose no pudo validar la configuracion. Revisa el mensaje anterior.'
     }
 
-    & docker @composeArgs up --build -d
+    & docker @composeArgs up --build --wait --wait-timeout 180
     if ($LASTEXITCODE -ne 0) {
-        throw 'Docker Compose no pudo iniciar Foliario. Revisa el mensaje anterior.'
+        & docker @composeArgs ps -a
+        & docker @composeArgs logs --tail 60 app web
+        throw 'Docker Compose no pudo iniciar Foliario. Revisa el estado y los registros anteriores.'
     }
 
     Write-Host 'Foliario: https://localhost:8443'
