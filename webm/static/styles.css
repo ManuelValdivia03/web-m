@@ -225,6 +225,7 @@ td:last-child, th:last-child { padding-right: 1.16rem; }
 .sign-main .card-head p { margin-top: .7rem; }
 .sign-main form { margin-top: 1.15rem; }
 .sign-main .primary { width: 100%; }
+.invite-options button { white-space: normal; }
 .detail-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(255px,325px); gap: 1rem; align-items: start; }
 .detail-layout > div { min-width: 0; }
 .tools { margin: .65rem 0; }

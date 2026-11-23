@@ -150,8 +150,13 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.admin.put(f"{ROUTES}/{org}/integrantes/{creator}", json={"rol":None}).status_code, 409)
         self.success(self.admin.post(f"{ROUTES}/{org}/invitaciones", json={"correo":address,"rol":"Miembro"}))
         invite = self.mail.latest_token(address)
+        context = "/api/membresia/contexto"
+        self.assertEqual(self.client().post(context, json={"token":"x" * 43}).status_code, 404)
+        self.assertEqual(self.success(self.client().post(context, json={"token":invite})),
+                         {"correo":address, "organizacion":"Organización de prueba"})
         self.assertEqual(outsider.post("/api/membresia/aceptar",json={"token":invite}).status_code, 403)
         self.success(member.post("/api/membresia/aceptar", json={"token":invite}))
+        self.assertEqual(self.client().post(context, json={"token":invite}).status_code, 404)
         cid = self.upload(org)
         path = f"{ROUTES}/{org}/contratos/{cid}"
         self.assertEqual(outsider.get(path).status_code, 404)

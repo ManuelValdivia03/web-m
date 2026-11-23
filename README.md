@@ -44,10 +44,28 @@ La instalación local envía invitaciones, avisos y códigos a [Mailpit](http://
 
 Para comprobarlo, invita a un integrante o inicia un flujo con un firmante externo. Abre el mensaje en Mailpit. En el acceso externo, pulsa **Enviar código** y vuelve a la bandeja para leer el OTP. Los enlaces locales se abren desde el equipo donde corre Foliario. El volumen de Mailpit conserva los mensajes nuevos entre reinicios y recreaciones del contenedor.
 
+## Enviar correo a buzones reales
+
+Si usas Gmail como remitente y tu cuenta admite contraseñas de aplicación, activa la verificación en dos pasos y genera una contraseña de aplicación. Añade estos valores a tu archivo `.env` local y conserva la configuración de MySQL que ya tiene.
+
+```dotenv
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_MODE=starttls
+SMTP_USER=tu-cuenta@gmail.com
+SMTP_FROM="Foliario <tu-cuenta@gmail.com>"
+SMTP_PASSWORD=contraseña_de_aplicacion_sin_espacios
+```
+
+Vuelve a ejecutar el script de arranque y emite una invitación nueva. El remitente autorizado se configura con `SMTP_USER` y `SMTP_FROM`. El destinatario se selecciona en Foliario. Si `WEBM_URL` apunta a `localhost`, el enlace del mensaje solo abre Foliario en la computadora que lo ejecuta. Para compañeros que firman desde sus propios equipos, consulta la sección de despliegue.
+
+- [Contraseñas de aplicación de Google](https://support.google.com/accounts/answer/185833)
+- [Configuración SMTP de Gmail](https://support.google.com/a/answer/176600)
+
 ## Recorrido de prueba
 
 1. Registra una cuenta y crea una organización. Tu cuenta recibe el rol Administrador.
-2. En **Integrantes**, invita a otra cuenta. Abre el correo de invitación en Mailpit y acéptalo desde la cuenta a la que llegó. Usa perfiles de navegador separados para probar varios usuarios.
+2. En **Integrantes**, invita a otra cuenta. Abre el enlace en Mailpit y elige **Iniciar sesión con el correo invitado** o **Crear cuenta con el correo invitado**. Luego pulsa **Aceptar invitación**. Puedes usar perfiles de navegador separados para conservar abierta la sesión del administrador mientras pruebas otra cuenta.
 3. Crea un contrato y carga un PDF. En el borrador agrega firmantes internos o externos. Ordena la lista con los controles de cada firmante y arrastra campos sobre la página. También puedes agregarlos con los botones y ajustar su posición en puntos PDF. Cada firmante requiere al menos un campo de firma.
 4. Guarda e inicia el flujo. En el acceso externo, abre la invitación del turno y solicita el código de seis dígitos. Revisa el PDF, dibuja la firma y confirma. Si rechazas, un responsable podrá crear un borrador sucesor. Si falla el cierre después de la última firma, el responsable verá **Generar documentos finales**.
 5. Descarga el PDF firmado y el comprobante desde el contrato completado. El externo recibe un enlace de entrega y vuelve a verificar su correo. Para comparar el corte de la cadena desde **Auditoría**, usa la secuencia y el SHA-256 del evento de cierre que figuran en una copia del comprobante conservada de forma independiente.

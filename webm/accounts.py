@@ -161,8 +161,22 @@ class Accounts:
                    rol_propuesto=role, hash_token=token_hash(token), fecha_emision=instant,
                    fecha_expiracion=instant+timedelta(days=7), estado="Pendiente")
         return address, "Invitación a una organización en Foliario", (
-            f"Te invitaron a {organization['nombre']}. Inicia sesión con este correo y acepta la invitación.\n"
+            f"Te invitaron a {organization['nombre']}. Abre el enlace e inicia sesión o crea una cuenta con este correo.\n"
             + self.mailer.link("/invitacion", token))
+
+    @staticmethod
+    def pending_membership_invitation(tx, hashed, instant):
+        invitation = tx.one("""SELECT * FROM invitacion_membresia WHERE hash_token=?
+            AND estado='Pendiente' AND fecha_expiracion>?""", hashed, instant)
+        require(invitation, "Invitación inválida o vencida.", 404)
+        return invitation
+
+    def membership_invitation_context(self, data):
+        hashed = token_hash(data.get("token"))
+        with self.db.transaction(write=False) as tx:
+            invitation = self.pending_membership_invitation(tx, hashed, now())
+            org = tx.one("SELECT nombre FROM organizacion WHERE id_organizacion=?", invitation["id_organizacion"])
+            return {"correo": invitation["correo_destino"], "organizacion": org["nombre"]}
 
     def accept_membership(self, user, data):
         hashed = token_hash(data.get("token"))
@@ -172,9 +186,7 @@ class Accounts:
             org = draft["id_organizacion"]
             locked_org(tx, org)
             instant = now()
-            invitation = tx.one("""SELECT * FROM invitacion_membresia WHERE hash_token=?
-                AND estado='Pendiente' AND fecha_expiracion>?""", hashed, instant)
-            require(invitation, "Invitación inválida o vencida.", 404)
+            invitation = self.pending_membership_invitation(tx, hashed, instant)
             account = tx.one("SELECT correo_electronico FROM usuario WHERE id_usuario=? FOR UPDATE", user)
             require(account["correo_electronico"] == invitation["correo_destino"],
                     "Inicia sesión con el correo al que se envió esta invitación.", 403)

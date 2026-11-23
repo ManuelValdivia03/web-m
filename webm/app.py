@@ -214,6 +214,10 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     def invite_member(request: Request, org: int, data: dict):
         return notice(accounts.membership_invitation(identity(request), org, data))
 
+    @app.post("/api/membresia/contexto")
+    def membership_invitation_context(data: dict):
+        return accounts.membership_invitation_context(data)
+
     @app.post("/api/membresia/aceptar")
     def join(request: Request, data: dict):
         return {"id_organizacion": accounts.accept_membership(identity(request), data)}

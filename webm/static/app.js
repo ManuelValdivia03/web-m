@@ -6,7 +6,7 @@ const initial = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
 let contract = initial ? {org:Number(initial[1]), id:Number(initial[2])} : null;
 let membershipToken = location.pathname === '/invitacion' ? location.hash.slice(1) : '';
 let externalToken = location.pathname === '/externo' ? location.hash.slice(1) : '';
-if (membershipToken || externalToken) history.replaceState(null, '', location.pathname);
+if (externalToken) history.replaceState(null, '', location.pathname);
 
 const orgData = () => organizations.find(org => org.id_organizacion === selectedOrg);
 const canCreate = () => ['Administrador','GestorContratos'].includes(orgData()?.rol);
@@ -17,19 +17,21 @@ const navItems = [
   ['perfil', 'Mi perfil'],
 ];
 
-function loginScreen(register = false) {
+function loginScreen(register = false, invitation = null) {
+  const invitedEmail = invitation ? ' value="' + esc(invitation.correo) + '" readonly' : '';
   authLayout(register ? 'Crear cuenta' : 'Iniciar sesión',
-    membershipToken ? 'Usa el correo al que se envió la invitación de la organización.' :
+    invitation ? 'Usa el correo invitado para unirte a ' + invitation.organizacion + '.' :
     register ? 'Regístrate para crear una organización o aceptar una invitación.' : 'Accede a tu espacio de trabajo.',
     '<form class="stack">' + (register ? '<label>Nombre completo<input name="nombre" required maxlength="150" autocomplete="name"></label>' : '') +
-    '<label>Correo electrónico<input type="email" name="correo" required maxlength="254" autocomplete="email"></label>' +
+    '<label>Correo electrónico<input type="email" name="correo" required maxlength="254" autocomplete="email"' +
+    invitedEmail + '></label>' +
     '<label>Contraseña<input type="password" name="contrasena" required maxlength="128" ' +
     (register ? 'minlength="12" autocomplete="new-password"><span class="muted micro">Al menos 12 caracteres.</span>' : 'autocomplete="current-password">') +
     '</label><p class="error" role="alert"></p><button class="primary" type="submit">' +
     (register ? 'Crear cuenta' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
     '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en Foliario?') +
     '</span><button class="text-button" id="toggle-auth">' + (register ? 'Inicia sesión' : 'Crear cuenta') + '</button></div>');
-  document.querySelector('#toggle-auth').onclick = () => loginScreen(!register);
+  document.querySelector('#toggle-auth').onclick = () => loginScreen(!register, invitation);
   formHandler(app.querySelector('form'), async data => {
     await api('/cuenta/' + (register ? 'registro' : 'sesion'), {method:'POST', data:Object.fromEntries(data)});
     await init();
@@ -259,21 +261,59 @@ async function showWorkspace() {
     target.querySelector('#back-dash').onclick = () => operation(() => goto('contratos'));
   }
 }
-function membershipScreen() {
-  authLayout('Invitación a una organización', 'Aceptarás la invitación con ' + user.correo_electronico + '.',
-    '<form class="stack"><p class="error" role="alert"></p><button class="primary" type="submit">Aceptar invitación</button></form>' +
-    '<button class="text-button" id="change-account">Cambiar de cuenta</button>');
-  document.querySelector('#change-account').onclick = () => operation(async () => {
-    await api('/cuenta/salir', {method:'POST'});
-    loginScreen();
-  });
+function membershipScreen(invitation) {
+  const heading = 'Invitación a ' + invitation.organizacion;
+  if (user?.correo_electronico !== invitation.correo) {
+    const currentAccount = user
+      ? '<p class="notice">Tienes una sesión abierta con ' + esc(user.correo_electronico) + '.</p>'
+      : '';
+    authLayout(heading, 'Invitación enviada a ' + invitation.correo + '.',
+      '<div class="stack invite-options">' + currentAccount +
+      '<button class="primary" id="invite-login">Iniciar sesión con el correo invitado</button>' +
+      '<button class="secondary" id="invite-register">Crear cuenta con el correo invitado</button></div>');
+    async function useInvitedAccount(register) {
+      if (user) {
+        await api('/cuenta/salir', {method:'POST'});
+        user = null;
+      }
+      loginScreen(register, invitation);
+    }
+    app.querySelector('#invite-login').onclick = () => operation(() => useInvitedAccount(false));
+    app.querySelector('#invite-register').onclick = () => operation(() => useInvitedAccount(true));
+    return;
+  }
+
+  authLayout(heading, 'Aceptarás la invitación con ' + invitation.correo + '.',
+    '<form class="stack"><p class="error" role="alert"></p><button class="primary" type="submit">Aceptar invitación</button></form>');
   formHandler(app.querySelector('form'), async () => {
     const joined = await api('/membresia/aceptar', {method:'POST', data:{token:membershipToken}});
     membershipToken = '';
+    history.replaceState(null, '', '/');
     await refreshOrganizations(joined.id_organizacion);
     await goto('contratos');
     toast('Invitación aceptada.');
   });
+}
+
+async function openMembershipInvitation() {
+  if (!membershipToken) {
+    authLayout('Invitación de organización', 'Abre el enlace completo que recibiste por correo.',
+      '<a class="button secondary" href="/">Ir a Foliario</a>');
+    return;
+  }
+  try {
+    const invitation = await api('/membresia/contexto', {method:'POST', data:{token:membershipToken}});
+    try {
+      user = await api('/cuenta');
+    } catch (error) {
+      if (error.status !== 401) throw error;
+      user = null;
+    }
+    membershipScreen(invitation);
+  } catch (error) {
+    authLayout('Invitación no disponible', error.message,
+      '<a class="button secondary" href="/">Ir a Foliario</a>');
+  }
 }
 async function externalScreen() {
   if (!externalToken) {
@@ -314,9 +354,9 @@ async function externalScreen() {
 }
 async function init() {
   if (location.pathname === '/externo') return externalScreen();
+  if (location.pathname === '/invitacion') return openMembershipInvitation();
   try {
     user = await api('/cuenta');
-    if (membershipToken) return membershipScreen();
     await refreshOrganizations(contract?.org || selectedOrg);
     await showWorkspace();
   } catch (error) {
