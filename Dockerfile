@@ -9,4 +9,4 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY webm ./webm
 USER webm
-CMD ["uvicorn","webm.app:create_app","--factory","--host","0.0.0.0","--port","8000","--forwarded-allow-ips","172.30.225.2","--no-access-log"]
+CMD ["uvicorn","webm.app:create_app","--factory","--host","127.0.0.1","--port","8000","--forwarded-allow-ips","127.0.0.1","--no-access-log"]

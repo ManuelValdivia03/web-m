@@ -17,6 +17,8 @@ services:
       retries: 12
   app:
     build: .
+    ports:
+      - "127.0.0.1:8443:443"
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/aplicacion', timeout=2).close()"]
       interval: 3s
@@ -49,17 +51,15 @@ services:
       - ./secrets:/run/webm:ro
   web:
     image: caddy:2
+    # Caddy alcanza el backend por loopback dentro de la red compartida.
+    network_mode: "service:app"
     depends_on:
       app:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:8443:443"
+        restart: true
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
-    networks:
-      default:
-        ipv4_address: 172.30.225.2
   mail:
     image: axllent/mailpit:v1.24
     environment:
@@ -73,8 +73,3 @@ volumes:
   private:
   caddy:
   mail:
-networks:
-  default:
-    ipam:
-      config:
-        - subnet: 172.30.225.0/24
