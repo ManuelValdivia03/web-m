@@ -306,7 +306,7 @@ class Contracts:
     def turn_notice(self, tx, contract, person):
         if person["tipo_participante"] == "Externo":
             return self.new_external_invitation(tx, contract, person)
-        return person["correo_electronico"], "Tienes un contrato por firmar en WEB M", (
+        return person["correo_electronico"], "Tienes un contrato por firmar en Foliario", (
             f"Tu turno está habilitado para «{contract['titulo']}».\n" +
             self.mailer.link(f"/contratos/{contract['id_organizacion']}/{contract['id_contrato']}"))
 
@@ -390,7 +390,7 @@ class Contracts:
             tx.add("desafio_otp", id_invitacion=invite, verificador_protegido=self.otp_verifier(invite, code),
                    fecha_emision=instant, fecha_expiracion=instant+timedelta(minutes=self.otp_minutes), estado_desafio="Vigente")
             self.event(tx, contract, "CodigoSolicitado", ("Externo", person["id_participante"]), ip)
-            return person["correo_electronico"], "Código de acceso a WEB M", (
+            return person["correo_electronico"], "Código de acceso a Foliario", (
                 f"Tu código es {code}. Caduca en {self.otp_minutes} minutos.")
 
     def otp_verifier(self, invite, code):

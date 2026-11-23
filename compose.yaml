@@ -20,6 +20,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      mail:
+        condition: service_started
     environment:
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       WEBM_URL: ${WEBM_URL:-https://localhost:8443}
@@ -32,8 +34,8 @@ services:
       WEBM_OTP_ATTEMPTS: ${WEBM_OTP_ATTEMPTS:-5}
       SMTP_HOST: ${SMTP_HOST:-mail}
       SMTP_PORT: ${SMTP_PORT:-1025}
-      SMTP_MODE: ${SMTP_MODE:-plain}
-      SMTP_FROM: ${SMTP_FROM:-webm@example.test}
+      SMTP_MODE: ${SMTP_MODE:-}
+      SMTP_FROM: "${SMTP_FROM:-Foliario <foliario@example.test>}"
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:
@@ -53,12 +55,17 @@ services:
         ipv4_address: 172.30.225.2
   mail:
     image: axllent/mailpit:v1.24
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - mail:/data
     ports:
       - "127.0.0.1:8025:8025"
 volumes:
   mysql:
   private:
   caddy:
+  mail:
 networks:
   default:
     ipam:

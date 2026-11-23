@@ -1,6 +1,7 @@
 """Verificación funcional en un esquema descartable."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from smtplib import SMTPDataError
 from tempfile import TemporaryDirectory
 from threading import Event
 import os
@@ -8,6 +9,7 @@ import re
 import shutil
 import subprocess
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 import fitz
@@ -124,6 +126,20 @@ class Workflow(unittest.TestCase):
         self.success(guest.post("/api/externo/verificar", json={"token":token,"codigo":otp}))
         self.assertEqual(guest.post("/api/externo/verificar", json={"token":token,"codigo":otp}).status_code, 409)
         return guest
+
+    def test_membership_email_reports_acceptance_and_failure(self):
+        self.new_user("Correo", self.admin)
+        org = self.create_org(self.admin, "Pruebas de notificaciones")
+        endpoint = f"{ROUTES}/{org}/invitaciones"
+        payload = {"correo": "equipo@example.test", "rol": "Miembro"}
+        with patch.object(self.mail, "send", side_effect=SMTPDataError(450, b"Temporary failure")):
+            result = self.success(self.admin.post(endpoint, json=payload))
+        self.assertEqual(result["correos"], {"aceptados": 0, "fallidos": 1})
+        self.assertIn("El cambio se guardó", result["aviso"])
+        result = self.success(self.admin.post(endpoint, json=payload))
+        self.assertEqual(result["correos"], {"aceptados": 1, "fallidos": 0})
+        self.assertIsNone(result["aviso"])
+        self.assertTrue(self.mail.latest_token(payload["correo"]))
 
     def test_sequential_external_delivery_and_audit(self):
         _, _, creator = self.new_user("Irene", self.admin)

@@ -1,4 +1,4 @@
-import {activeStates, api, date, empty, esc, formHandler, modal, options, status, toast} from './ui.js';
+import {activeStates, api, date, empty, esc, formHandler, mailFeedback, modal, options, status, toast} from './ui.js';
 
 const events = {
   Creacion:'Contrato creado', EdicionBorrador:'Configuración actualizada', SustitucionOriginal:'PDF original sustituido',
@@ -104,7 +104,7 @@ export async function renderContract(target, config) {
       'Iniciar firma', async () => {
         if (changed) await save();
         const result = await action('iniciar');
-        toast(result.aviso || 'Se inició el flujo de firma.');
+        mailFeedback(result, 'Se inició el flujo de firma.');
         await refresh();
       }));
     draftControls(flow, detail, members, pdfView, dirty);
@@ -127,12 +127,12 @@ export async function renderContract(target, config) {
     if (detail.turno !== null) {
       actionButton('reenviar','Reenviar turno','secondary', async () => {
         const result = await action('reenviar');
-        toast(result.aviso || 'Notificación reenviada.');
+        mailFeedback(result, 'Se solicitó el reenvío.');
       });
     } else {
       actionButton('cerrar','Generar documentos finales','primary', async () => {
         const result = await action('cerrar');
-        toast(result.aviso || 'Documentos generados.');
+        mailFeedback(result, 'Documentos generados.');
         await refresh();
       });
     }
@@ -165,7 +165,7 @@ export async function renderContract(target, config) {
         .map(p => [p.id_participante,p.nombre])) + '</select></label><button class="primary" type="submit">Reenviar enlace</button>',
       async data => {
         const result = await action('reenviar', {id_participante:Number(data.get('id'))});
-        toast(result.aviso || 'Enlace reenviado.');
+        mailFeedback(result, 'Se solicitó el reenvío del enlace.');
       }));
   }
   if (ownTurn && busy) signControls(flow, detail, base, pdfView, external, refresh, work);
@@ -478,7 +478,7 @@ function signControls(flow, detail, base, pdf, external, refresh, work) {
   };
   formHandler(form, async data => {
     const result = await api(base + '/firmar', {method:'POST', data:{confirmado:data.get('confirmado') === 'on',trazos:strokes}});
-    toast(result.aviso || 'Firma confirmada.');
+    mailFeedback(result, 'Firma confirmada.');
     if (external) work.innerHTML = '<section class="card">' + empty('Firma confirmada',
       'Recibirás un enlace por correo cuando los documentos finales estén disponibles.') + '</section>';
     else await refresh();
@@ -487,7 +487,7 @@ function signControls(flow, detail, base, pdf, external, refresh, work) {
     '<p class="help small">Se detendrá el proceso de esta versión.</p><label>Motivo (opcional)<textarea name="motivo" maxlength="1000" rows="3"></textarea></label>' +
     '<button class="danger" type="submit">Confirmar rechazo</button>', async data => {
       const result = await api(base + '/rechazar', {method:'POST', data:{motivo:data.get('motivo'),confirmado:true}});
-      toast(result.aviso || 'Contrato rechazado.');
+      mailFeedback(result, 'Contrato rechazado.');
       if (external) work.innerHTML = '<section class="card">' + empty('Rechazo registrado','El flujo de esta versión se detuvo.') + '</section>';
       else await refresh();
     });

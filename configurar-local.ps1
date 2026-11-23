@@ -41,10 +41,10 @@ try {
 
     & docker @composeArgs up --build -d
     if ($LASTEXITCODE -ne 0) {
-        throw 'Docker Compose no pudo iniciar WEB M. Revisa el mensaje anterior.'
+        throw 'Docker Compose no pudo iniciar Foliario. Revisa el mensaje anterior.'
     }
 
-    Write-Host 'WEB M: https://localhost:8443'
+    Write-Host 'Foliario: https://localhost:8443'
     Write-Host 'Correo de prueba: http://localhost:8025'
 } finally {
     Pop-Location

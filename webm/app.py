@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import sqlite3
+from smtplib import SMTPResponseException
 from urllib.parse import unquote
 
 from fastapi import FastAPI, Request, Response
@@ -126,16 +127,27 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     def cookie(response, key, token, age):
         response.set_cookie(key, token, max_age=age, httponly=True, secure=secure, samesite="strict", path="/")
 
+    def send_notification(message):
+        try:
+            mailer.send(*message)
+            return True
+        except (OSError, ValueError) as error:
+            code = error.smtp_code if isinstance(error, SMTPResponseException) else None
+            log.warning("Correo pendiente de entrega SMTP (%s, código=%s).", type(error).__name__, code)
+            return False
+
     def notice(*messages):
-        failed = 0
-        for message in messages:
-            if message:
-                try:
-                    mailer.send(*message)
-                except (OSError, ValueError):
-                    log.warning("Un mensaje no pudo entregarse al servidor SMTP.")
-                    failed += 1
-        return {"aviso": "El cambio se guardó. Usa Reenviar para volver a intentar la notificación." if failed else None}
+        results = [send_notification(message) for message in messages if message]
+        sent = sum(results)
+        failed = len(results) - sent
+        return {
+            "aviso": "El cambio se guardó, pero el servidor de correo no aceptó todos los mensajes." if failed else None,
+            "correos": {"aceptados": sent, "fallidos": failed},
+        }
+
+    @app.get("/api/aplicacion")
+    def app_settings():
+        return {"correo_local": getattr(mailer, "local_mail", False)}
 
     async def uploaded_pdf(request):
         content_type = request.headers.get("content-type", "").split(";")[0].lower()
@@ -281,11 +293,8 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     @app.post("/api/externo/codigo")
     def external_code(request: Request, data: dict):
         message = contracts.otp(data, ip(request))
-        try:
-            mailer.send(*message)
-        except (OSError, ValueError):
-            raise RuleError("No se pudo enviar el código. Solicítalo de nuevo.", 503) from None
-        return {"ok": True}
+        require(send_notification(message), "No se pudo enviar el código. Solicítalo de nuevo.", 503)
+        return {"ok": True, "correos": {"aceptados": 1, "fallidos": 0}}
 
     @app.post("/api/externo/verificar")
     def external_verify(request: Request, response: Response, data: dict):

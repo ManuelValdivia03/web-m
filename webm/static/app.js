@@ -1,4 +1,4 @@
-import {activeStates, api, app, authLayout, date, empty, esc, formHandler, labels, logo, modal, options, roles, status, toast} from './ui.js';
+import {activeStates, api, app, authLayout, date, empty, esc, formHandler, labels, logo, mailFeedback, mailLink, modal, options, roles, setMailMode, status, toast} from './ui.js';
 import {renderContract} from './contract-ui.js';
 
 let user, organizations = [], selectedOrg = Number(localStorage.getItem('webm-org')), view = 'contratos';
@@ -12,9 +12,9 @@ const orgData = () => organizations.find(org => org.id_organizacion === selected
 const canCreate = () => ['Administrador','GestorContratos'].includes(orgData()?.rol);
 const orgApi = () => '/organizaciones/' + selectedOrg;
 const navItems = [
-  ['contratos', '▤', 'Contratos'],
-  ['equipo', '◉', 'Integrantes'],
-  ['perfil', '◷', 'Mi perfil'],
+  ['contratos', 'Contratos'],
+  ['equipo', 'Integrantes'],
+  ['perfil', 'Mi perfil'],
 ];
 
 function loginScreen(register = false) {
@@ -27,7 +27,7 @@ function loginScreen(register = false) {
     (register ? 'minlength="12" autocomplete="new-password"><span class="muted micro">Al menos 12 caracteres.</span>' : 'autocomplete="current-password">') +
     '</label><p class="error" role="alert"></p><button class="primary" type="submit">' +
     (register ? 'Crear cuenta' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
-    '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en WEB M?') +
+    '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en Foliario?') +
     '</span><button class="text-button" id="toggle-auth">' + (register ? 'Inicia sesión' : 'Crear cuenta') + '</button></div>');
   document.querySelector('#toggle-auth').onclick = () => loginScreen(!register);
   formHandler(app.querySelector('form'), async data => {
@@ -83,19 +83,19 @@ function createContract() {
 function shell() {
   const org = orgData();
   if (view === 'equipo' && !canCreate()) view = 'contratos';
-  const current = navItems.find(item => item[0] === view)[2];
+  const current = navItems.find(item => item[0] === view)[1];
   const initials = user.nombre.split(/\s+/).slice(0,2).map(word => word.charAt(0).toUpperCase()).join('');
   app.innerHTML = '<div class="shell"><aside class="sidebar">' + logo() + '<div class="org-switch">' +
     '<label for="org-switch">Organización activa</label><select id="org-switch"' + (org ? '' : ' disabled') + '>' +
     (org ? options(organizations.map(o => [o.id_organizacion,o.nombre]), selectedOrg) : '<option>Sin organización</option>') +
     '</select><button id="new-org">＋ Crear organización</button></div>' +
     '<nav class="nav" aria-label="Navegación principal">' + navItems.filter(([item]) => item !== 'equipo' || canCreate())
-      .map(([id, icon, name]) => '<button data-nav="' + id + '"' + (id === view ? ' aria-current="page"' : '') + '><span class="nav-symbol" aria-hidden="true">' + icon + '</span>' + name + '</button>').join('') +
+      .map(([id, name]) => '<button data-nav="' + id + '"' + (id === view ? ' aria-current="page"' : '') + '>' + name + '</button>').join('') +
     '</nav><div class="identity"><span class="avatar" aria-hidden="true">' + esc(initials) + '</span>' +
     '<div style="min-width:0"><strong>' + esc(user.nombre) + '</strong><small>' + esc(user.correo_electronico) + '</small></div>' +
-    '<button id="sign-out" title="Cerrar sesión" aria-label="Cerrar sesión">↪</button></div></aside><div>' +
+    '<button id="sign-out" title="Cerrar sesión" aria-label="Cerrar sesión">Salir</button></div></aside><div class="workspace-panel">' +
     '<div class="topbar"><span>' + (org ? esc(org.nombre) + ' / ' : '') + '<strong>' + current + '</strong></span>' +
-    (org ? '<span class="role">' + labels[org.rol] + '</span>' : '') +
+    '<div class="row">' + mailLink() + (org ? '<span class="role">' + labels[org.rol] + '</span>' : '') + '</div>' +
     '</div><section class="content" id="workspace"></section></div></div>';
   document.querySelector('#new-org').onclick = createOrganization;
   document.querySelector('#org-switch').onchange = event => {
@@ -114,29 +114,32 @@ function shell() {
   return document.querySelector('#workspace');
 }
 function dashboard(target, contracts) {
-  const categories = [
-    ['▤', 'Todos los contratos', contracts.length, ''],
-    ['◷', 'En firma', contracts.filter(c => activeStates.has(c.estado)).length, 'amber'],
-    ['✓', 'Completados', contracts.filter(c => c.estado === 'Completado').length, 'green'],
-    ['▧', 'Borradores', contracts.filter(c => c.estado === 'Borrador').length, 'gray'],
+  const filters = [
+    ['', 'Todos', contracts.length],
+    ['en-firma', 'En firma', contracts.filter(c => activeStates.has(c.estado)).length],
+    ['Completado', 'Completados', contracts.filter(c => c.estado === 'Completado').length],
+    ['Borrador', 'Borradores', contracts.filter(c => c.estado === 'Borrador').length],
   ];
   const states = ['Borrador','PendienteFirma','EnProceso','Completado','Rechazado','Cancelado'];
-  target.innerHTML = '<header class="page-header"><div><h1>Contratos</h1><p>Consulta tus documentos y el avance de cada flujo de firma.</p></div>' +
+  target.innerHTML = '<header class="page-header"><div><h1>Contratos</h1></div>' +
     (canCreate() ? '<button class="primary" id="new-contract">＋ Nuevo contrato</button>' : '') + '</header>' +
-    '<div class="stats">' + categories.map(([icon, label, count, theme]) =>
-      '<section class="stat"><div class="row"><span class="symbol ' + theme + '" aria-hidden="true">' + icon +
-      '</span><span class="small muted">' + label + '</span></div><strong>' + count + '</strong></section>').join('') + '</div>' +
-    '<section class="card"><div class="card-head"><h2>Documentos</h2></div><div class="toolbar">' +
-    '<input id="search" type="search" aria-label="Buscar contratos" placeholder="Buscar por nombre o ID…">' +
-    '<select id="state-filter" aria-label="Filtrar por estado">' + options([['','Todos los estados'], ...states.map(x => [x,labels[x]])]) +
-    '</select></div><div id="contract-list" style="margin-top:1rem"></div></section>';
+    '<section class="card ledger"><div class="ledger-tabs" role="group" aria-label="Vistas de contratos">' +
+    filters.map(([value, title, count]) => '<button type="button" data-quick-filter="' + value +
+      '" aria-pressed="' + (value === '') + '">' + title + '<span>' + count + '</span></button>').join('') +
+    '</div><div class="toolbar"><input id="search" type="search" aria-label="Buscar contratos" placeholder="Buscar por nombre o ID…">' +
+    '<select id="state-filter" aria-label="Filtrar por estado">' +
+    options([['','Todos los estados'], ['en-firma','En firma'], ...states.map(x => [x,labels[x]])]) +
+    '</select></div><div id="contract-list"></div></section>';
   const create = target.querySelector('#new-contract');
   if (create) create.onclick = createContract;
   const list = target.querySelector('#contract-list');
   function filter() {
     const query = target.querySelector('#search').value.trim().toLocaleLowerCase('es-MX');
     const state = target.querySelector('#state-filter').value;
-    const subset = contracts.filter(c => (!state || state === c.estado) &&
+    target.querySelectorAll('[data-quick-filter]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.quickFilter === state));
+    });
+    const subset = contracts.filter(c => (!state || (state === 'en-firma' ? activeStates.has(c.estado) : state === c.estado)) &&
       (!query || c.titulo.toLocaleLowerCase('es-MX').includes(query) || String(c.id_contrato) === query));
     if (!subset.length) {
       list.innerHTML = empty(contracts.length ? 'Sin resultados' : 'Aún no hay contratos',
@@ -152,7 +155,11 @@ function dashboard(target, contracts) {
     list.querySelectorAll('[data-contract]').forEach(button => { button.onclick = () => openContract(selectedOrg, Number(button.dataset.contract)); });
   }
   target.querySelector('#search').oninput = filter;
-  target.querySelector('#state-filter').onchange = filter;
+  const stateFilter = target.querySelector('#state-filter');
+  stateFilter.onchange = filter;
+  target.querySelectorAll('[data-quick-filter]').forEach(button => {
+    button.onclick = () => { stateFilter.value = button.dataset.quickFilter; filter(); };
+  });
   filter();
 }
 async function team(target) {
@@ -172,7 +179,7 @@ async function team(target) {
     memberOptions('Miembro') + '</label><button class="primary" type="submit">Enviar invitación</button>',
     async data => {
       const result = await api(orgApi() + '/invitaciones', {method:'POST', data:Object.fromEntries(data)});
-      toast(result.aviso || 'Invitación enviada.');
+      mailFeedback(result, 'Invitación preparada.');
     });
   target.querySelectorAll('[data-edit]').forEach(button => {
     const person = members.find(p => p.id_usuario === Number(button.dataset.edit));
@@ -281,7 +288,8 @@ async function externalScreen() {
     return;
   }
   authLayout('Verifica tu correo', 'Solicita el código de seis dígitos para acceder a tu contrato.',
-    '<button class="secondary" id="send-code">Enviar código</button><p class="error" id="send-error" role="alert"></p>' +
+    '<div class="row"><button class="secondary" id="send-code">Enviar código</button>' + mailLink() +
+    '</div><p class="error" id="send-error" role="alert"></p>' +
     '<form hidden class="stack"><label>Código de verificación<input name="codigo" inputmode="numeric" autocomplete="one-time-code" ' +
     'maxlength="6" required pattern="[0-9]{6}"></label><p class="error" role="alert"></p><button class="primary" type="submit">Verificar código</button></form>');
   const button = document.querySelector('#send-code');
@@ -290,11 +298,11 @@ async function externalScreen() {
     button.disabled = true;
     document.querySelector('#send-error').textContent = '';
     try {
-      await api('/externo/codigo', {method:'POST', data:{token:externalToken}});
+      const result = await api('/externo/codigo', {method:'POST', data:{token:externalToken}});
       form.hidden = false;
       form.querySelector('input').focus();
       button.textContent = 'Reenviar código';
-      toast('Código enviado.');
+      mailFeedback(result, 'Código solicitado.');
     } catch (error) { document.querySelector('#send-error').textContent = error.message; }
     finally { button.disabled = false; }
   };
@@ -322,4 +330,4 @@ window.addEventListener('popstate', () => {
   if (contract) { selectedOrg = contract.org; view = 'contratos'; }
   if (user) operation(showWorkspace);
 });
-init();
+api('/aplicacion').then(setMailMode).catch(() => {}).then(init);

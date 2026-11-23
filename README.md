@@ -1,4 +1,4 @@
-# WEB M
+# Foliario
 
 Aplicación para organizar contratos PDF, definir flujos secuenciales de firma manuscrita y emitir un PDF final con firma criptográfica de plataforma y un comprobante de auditoría.
 
@@ -12,7 +12,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\configurar-local.ps1
 
 El script genera las credenciales en `.env` si el archivo aún no existe y levanta la aplicación. Docker genera el certificado de firma y la clave OTP en el volumen privado `webm-secrets`. Conserva `.env` y ese volumen para mantener el acceso a la base de datos y las llaves de la plataforma al reiniciar.
 
-Abre [WEB M](https://localhost:8443) y [Mailpit](http://localhost:8025). Para consultar el estado, apagar la aplicación o exportar la CA de HTTPS local, usa los mismos archivos de Compose:
+Abre [Foliario](https://localhost:8443) y [Mailpit](http://localhost:8025). Para consultar el estado, apagar la aplicación o exportar la CA de HTTPS local, usa los mismos archivos de Compose:
 
 ```powershell
 docker compose -f compose.yaml -f compose.windows.yaml ps
@@ -30,13 +30,19 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Abre [WEB M](https://localhost:8443) y crea tu cuenta y una organización. El correo de este entorno se captura en [Mailpit](http://localhost:8025). Para que el navegador confíe en el HTTPS local, instala en tu equipo la CA de Caddy. Puedes exportarla con este comando y retirarla del almacén de confianza cuando termine la prueba.
+Abre [Foliario](https://localhost:8443) y crea tu cuenta y una organización. El correo de este entorno se captura en [Mailpit](http://localhost:8025). Para que el navegador confíe en el HTTPS local, instala en tu equipo la CA de Caddy. Puedes exportarla con este comando y retirarla del almacén de confianza cuando termine la prueba.
 
 ```sh
 docker compose cp web:/data/caddy/pki/authorities/local/root.crt ./caddy-local.crt
 ```
 
 El certificado X.509 generado para el entorno local es autofirmado y corresponde a la firma del PDF, independientemente del certificado HTTPS. Un visor puede verificar la firma con el certificado de plataforma y mostrar que el emisor carece de confianza hasta que se configure en su almacén. El proyecto usa OpenSSL para verificar la firma CMS contra el certificado configurado antes de publicar el PDF.
+
+## Correo de prueba
+
+La instalación local envía invitaciones, avisos y códigos a [Mailpit](http://localhost:8025). Ahí aparecen incluso si el destinatario escrito es una cuenta de Gmail u Outlook. La bandeja de esa cuenta solo recibe mensajes cuando configuras un SMTP real, descrito más adelante. En Foliario, **Bandeja de prueba** abre Mailpit y cada operación indica si el servidor de correo aceptó el envío.
+
+Para comprobarlo, invita a un integrante o inicia un flujo con un firmante externo. Abre el mensaje en Mailpit. En el acceso externo, pulsa **Enviar código** y vuelve a la bandeja para leer el OTP. Los enlaces locales se abren desde el equipo donde corre Foliario. El volumen de Mailpit conserva los mensajes nuevos entre reinicios y recreaciones del contenedor.
 
 ## Recorrido de prueba
 
@@ -59,11 +65,11 @@ El certificado X.509 generado para el entorno local es autofirmado y corresponde
 
 La aplicación almacena referencias opacas a los archivos y mantiene el PDF original en almacenamiento privado. Los cambios de estado y auditoría usan transacciones. El cierre prepara los dos PDF, comprueba que el contrato sigue listo y publica sus referencias al confirmar la transacción. El comprobante registra el corte de la cadena, mientras que su propio hash queda en los metadatos de MySQL. La comprobación de un posible truncamiento requiere una referencia conservada fuera de la cadena.
 
-El correo se envía después de guardar los cambios. Si el servidor SMTP falla, vuelve a emitir la invitación de integrante, el turno, el código o la entrega desde su pantalla. Los avisos al creador se envían al producirse el rechazo o cierre y su entrega depende de la respuesta del servidor SMTP.
+El correo se envía después de guardar los cambios. Si el servidor SMTP falla, la aplicación indica que el cambio quedó guardado. Puedes volver a emitir la invitación de integrante, el turno, el código o el enlace de entrega desde su pantalla. Los avisos al creador se envían al producirse el rechazo o cierre y su entrega depende de la respuesta del servidor SMTP.
 
 ## Configuración de un entorno accesible por los firmantes
 
-Configura un dominio HTTPS que puedan abrir los destinatarios, el mismo origen en `WEBM_URL` y el nombre correspondiente en Caddy. El ejemplo de Compose enlaza los puertos únicamente a localhost. Para un servidor externo, ajusta los puertos y la exposición del proxy, usa TLS con certificado confiable para ese dominio y conserva MySQL y el backend en redes privadas. Configura `SMTP_HOST`, `SMTP_PORT`, `SMTP_MODE=starttls` o `ssl`, `SMTP_FROM` y, cuando aplique, `SMTP_USER` y `SMTP_PASSWORD`. Sustituye Mailpit por el servidor SMTP correspondiente a ese entorno.
+Configura un dominio HTTPS que puedan abrir los destinatarios, el mismo origen en `WEBM_URL` y el nombre correspondiente en Caddy. El ejemplo de Compose enlaza los puertos únicamente a localhost. Para un servidor externo, ajusta los puertos y la exposición del proxy, usa TLS con certificado confiable para ese dominio y conserva MySQL y el backend en redes privadas. Configura `SMTP_HOST`, `SMTP_PORT`, `SMTP_MODE=starttls` o `ssl`, `SMTP_FROM` y, cuando aplique, `SMTP_USER` y `SMTP_PASSWORD`. Usa como remitente una dirección autorizada por el proveedor y define estas variables en tu `.env` local. Sustituye Mailpit por el servidor SMTP correspondiente a ese entorno.
 
 Monta en modo de solo lectura las llaves, el certificado y la clave HMAC. La cuenta de aplicación del ejemplo utiliza UID 10001. Establece `WEBM_CERT_PASSWORD` en el servicio cuando la clave PEM esté cifrada. Custodia por separado el certificado, la clave privada y la CA de HTTPS. Los límites de sesión y OTP se pueden ajustar mediante `WEBM_SESSION_IDLE_MIN`, `WEBM_OTP_MIN` y `WEBM_OTP_ATTEMPTS` en el entorno del servicio. El ejemplo usa 30 minutos de inactividad, OTP de 10 minutos y cinco intentos por código.
 

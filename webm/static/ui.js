@@ -1,6 +1,7 @@
 export const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 let toastTimer;
+let localMail = false;
 
 export const labels = {
   Borrador: 'Borrador', PendienteFirma: 'Pendiente de firma', EnProceso: 'En proceso',
@@ -30,7 +31,21 @@ export function options(items, selected) {
   ).join('');
 }
 export function logo() {
-  return '<div class="brand"><span class="mark" aria-hidden="true"></span>WEB M</div>';
+  return '<div class="brand"><img src="/static/foliario.png" alt="" width="42" height="42"><span>Foliario</span></div>';
+}
+export function setMailMode(settings) {
+  localMail = settings.correo_local === true;
+}
+export function mailLink() {
+  return localMail
+    ? '<a class="mail-link" href="http://localhost:8025" target="_blank" rel="noopener noreferrer">Bandeja de prueba</a>'
+    : '';
+}
+export function mailFeedback(result, fallback) {
+  const suffix = result.correos?.aceptados
+    ? (localMail ? ' Revisa la bandeja de prueba.' : ' El servidor de correo aceptó el envío.')
+    : '';
+  toast(result.aviso || fallback + suffix, Boolean(result.aviso));
 }
 export function toast(message, error = false) {
   const el = document.querySelector('#toast');
@@ -83,10 +98,12 @@ export function modal(title, markup, handler) {
   dialog.showModal();
 }
 export function authLayout(title, subtitle, body) {
-  app.innerHTML = '<div class="sign-shell"><section class="sign-side">' + logo() + '<div><h1>Gestión de contratos</h1>' +
-    '<p>Revisa documentos, coordina turnos de firma y consulta sus evidencias en un solo lugar.</p></div>' +
-    '<div class="sheets" aria-hidden="true"></div></section><div class="sign-main"><section class="card">' +
-    '<div class="card-head"><h2>' + esc(title) + '</h2><p class="help small">' + esc(subtitle) + '</p></div>' +
+  app.innerHTML = '<div class="sign-shell"><aside class="sign-side">' + logo() +
+    '<div class="stationery" aria-hidden="true"><div class="folder"></div><div class="folio-paper">' +
+    '<div class="folio-lines"></div><div class="folio-signature"></div></div>' +
+    '<div class="folio-seal"><img alt="" src="/static/foliario.png" width="56" height="56"></div></div>' +
+    '</aside><div class="sign-main"><section class="card">' +
+    '<div class="card-head"><h1>' + esc(title) + '</h1><p class="help">' + esc(subtitle) + '</p></div>' +
     body + '</section></div></div>';
 }
 export function empty(title, caption, extra = '') {

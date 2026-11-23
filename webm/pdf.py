@@ -140,12 +140,12 @@ class PdfSigner:
             NameObject("/ByteRange"): ArrayObject([NumberObject(n) for n in BYTE_RANGE_PLACEHOLDER]),
             NameObject("/Contents"): ByteStringObject(SIGNATURE_PLACEHOLDER),
             NameObject("/M"): TextStringObject(instant.strftime("D:%Y%m%d%H%M%SZ")),
-            NameObject("/Reason"): TextStringObject("Cierre documental de WEB M"),
+            NameObject("/Reason"): TextStringObject("Cierre documental de Foliario"),
         }))
         first_page = writer.pages[0]
         field = writer._add_object(DictionaryObject({
             NameObject("/Type"): NameObject("/Annot"), NameObject("/Subtype"): NameObject("/Widget"),
-            NameObject("/FT"): NameObject("/Sig"), NameObject("/T"): TextStringObject("Firma de plataforma WEB M"),
+            NameObject("/FT"): NameObject("/Sig"), NameObject("/T"): TextStringObject("Firma de plataforma Foliario"),
             NameObject("/Rect"): ArrayObject([NumberObject(0) for _ in range(4)]),
             NameObject("/P"): first_page.indirect_reference, NameObject("/V"): placeholder,
             NameObject("/F"): NumberObject(132),
@@ -207,7 +207,7 @@ def audit_pdf(contract, original_hash, final_hash, events, participants):
                 page = pdf.new_page(width=595, height=842)
                 y = 57
                 if len(pdf) > 1:
-                    page.insert_text((48, y), "WEB M  /  Comprobante de auditoría", fontsize=12)
+                    page.insert_text((48, y), "Foliario  /  Comprobante de auditoría", fontsize=12)
                     y += 27
             page.insert_text((48, y), text, fontsize=size, color=(.09, .15, .26))
             y += size + 8
@@ -219,7 +219,7 @@ def audit_pdf(contract, original_hash, final_hash, events, participants):
                 line(item)
 
         last = events[-1]
-        line("WEB M", 16)
+        line("Foliario", 16)
         line("Comprobante de auditoría", 25)
         wrapped(contract["titulo"])
         line(f"Contrato {contract['id_contrato']}  |  Organización {contract['id_organizacion']}")

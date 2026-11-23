@@ -1,5 +1,6 @@
 """Almacenamiento privado, correo y credenciales."""
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 import hashlib
 import hmac
@@ -8,6 +9,7 @@ import re
 import secrets
 import smtplib
 import ssl
+from urllib.parse import urlsplit
 
 from .domain import RuleError, digest, require
 
@@ -76,10 +78,14 @@ class Mailer:
         self.public_url = os.environ["WEBM_URL"].rstrip("/")
         self.host = os.getenv("SMTP_HOST", "mail")
         self.port = int(os.getenv("SMTP_PORT", "1025"))
-        self.mode = os.getenv("SMTP_MODE", "starttls")
+        self.mode = os.getenv("SMTP_MODE") or ("plain" if self.host == "mail" else "starttls")
         if self.mode not in ("starttls", "ssl", "plain"):
             raise ValueError("SMTP_MODE inválido.")
-        self.sender = os.getenv("SMTP_FROM", "webm@example.test")
+        self.sender = os.getenv("SMTP_FROM", "Foliario <foliario@example.test>")
+        self.username = os.getenv("SMTP_USER")
+        self.password = os.getenv("SMTP_PASSWORD")
+        self.local_mail = (self.host == "mail" and self.port == 1025 and self.mode == "plain"
+                           and urlsplit(self.public_url).hostname in {"localhost", "127.0.0.1", "::1"})
 
     def link(self, path, token=None):
         return self.public_url + path + ("#" + token if token else "")
@@ -87,9 +93,13 @@ class Mailer:
     def send(self, destination, subject, body, attachments=()):
         message = EmailMessage()
         message["From"], message["To"], message["Subject"] = self.sender, destination, subject
+        message["Date"] = formatdate(usegmt=True)
+        message["Message-ID"] = make_msgid()
         message.set_content(body)
         for filename, data in attachments:
             message.add_attachment(data, maintype="application", subtype="pdf", filename=filename)
+        if self.username and not self.password:
+            raise ValueError("Falta SMTP_PASSWORD.")
         if self.mode == "ssl":
             connection = smtplib.SMTP_SSL(self.host, self.port, timeout=8, context=ssl.create_default_context())
         else:
@@ -97,6 +107,6 @@ class Mailer:
         with connection:
             if self.mode == "starttls":
                 connection.starttls(context=ssl.create_default_context())
-            if username := os.getenv("SMTP_USER"):
-                connection.login(username, os.environ["SMTP_PASSWORD"])
+            if self.username:
+                connection.login(self.username, self.password)
             connection.send_message(message)

@@ -11,7 +11,7 @@ if [ ! -f secrets/otp.key ]; then
 fi
 if [ ! -f secrets/plataforma.key ] && [ ! -f secrets/plataforma.crt ]; then
   openssl req -x509 -newkey rsa:3072 -sha256 -days 365 -nodes \
-    -subj '/CN=WEB M Plataforma Academica' -addext 'keyUsage=critical,digitalSignature' \
+    -subj '/CN=Foliario Plataforma Academica' -addext 'keyUsage=critical,digitalSignature' \
     -keyout secrets/plataforma.key -out secrets/plataforma.crt
 fi
 if [ ! -s secrets/plataforma.key ] || [ ! -s secrets/plataforma.crt ]; then
