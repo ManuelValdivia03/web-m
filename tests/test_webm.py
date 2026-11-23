@@ -1,0 +1,275 @@
+"""Verificación funcional en un esquema descartable."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import os
+import re
+import shutil
+import subprocess
+import unittest
+from uuid import uuid4
+
+import fitz
+from fastapi.testclient import TestClient
+
+from webm.adapters import Vault
+from webm.app import create_app
+from webm.db import Database
+from webm.documents import Documents
+from webm.pdf import PdfSigner
+
+
+PASSWORD = "Acceso de prueba 2026"
+STROKES = [[[.08, .7], [.2, .15], [.45, .56], [.7, .22], [.93, .5]]]
+HEADERS = {"X-WebM": "1"}
+ROUTES = "/api/organizaciones"
+
+
+class TestMail:
+    public_url = "http://localhost:8000"
+
+    def __init__(self):
+        self.messages = []
+
+    def link(self, path, token=None):
+        return self.public_url + path + ("#" + token if token else "")
+
+    def send(self, to, title, body):
+        self.messages.append((to, title, body))
+
+    def latest_token(self, address):
+        return next(body.rsplit("#", 1)[1] for to, _, body in reversed(self.messages)
+                    if to == address and "#" in body)
+
+    def latest_otp(self, address):
+        return next(re.search(r"\b\d{6}\b", body).group(0)
+                    for to, title, body in reversed(self.messages) if to == address and "Código" in title)
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name)
+        if os.getenv("WEBM_TEST_MYSQL"):
+            os.environ.pop("WEBM_SQLITE_DEV", None)
+            self.assertTrue(os.environ["MYSQL_DATABASE"].startswith("webm_test"))
+        else:
+            os.environ["WEBM_SQLITE_DEV"] = str(self.path / "test.db")
+            self.addCleanup(os.environ.pop, "WEBM_SQLITE_DEV", None)
+        self.db = Database()
+        self.mail = TestMail()
+        key, cert = (self.path / name for name in ("key", "cert"))
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=WEBM Pruebas", "-keyout", key, "-out", cert],
+                       capture_output=True, check=True)
+        self.docs = Documents(PdfSigner(key, cert))
+        self.app = create_app(self.db, self.mail, self.docs, Vault(self.path / "files"), bytes(range(32)))
+        self.suffix = uuid4().hex[:10]
+        self.test_ip = "2001:db8:" + ":".join(self.suffix[i:i+4] for i in range(0,10,4)) + "::1"
+        self.admin = self.client()
+        self.admin.__enter__()
+        self.addCleanup(self.admin.__exit__, None, None, None)
+        with fitz.open() as pdf:
+            page = pdf.new_page(width=600, height=440)
+            page.insert_text((80, 90), "Documento de prueba")
+            page.set_cropbox(fitz.Rect(20, 15, 580, 400))
+            page.set_rotation(90)
+            self.pdf = pdf.tobytes()
+
+    def client(self, cookies=None):
+        return TestClient(self.app, headers=HEADERS, base_url=self.mail.public_url,
+                          client=(self.test_ip, 35000), cookies=cookies)
+
+    def success(self, response):
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def new_user(self, name, client=None):
+        client = client or self.client()
+        address = name.lower() + self.suffix + "@example.test"
+        result = client.post("/api/cuenta/registro", json={
+            "nombre": name, "correo": address, "contrasena": PASSWORD})
+        self.success(result)
+        return client, address, self.success(client.get("/api/cuenta"))["id_usuario"]
+
+    def upload(self, org):
+        return self.success(self.admin.post(f"{ROUTES}/{org}/contratos", content=self.pdf, headers={
+            "Content-Type": "application/pdf", "X-Pdf-Filename": "contrato.pdf", "X-Title": "Orden de servicio"}))["id_contrato"]
+
+    def create_org(self, client, title):
+        return self.success(client.post(ROUTES, json={"nombre": title}))["id_organizacion"]
+
+    def configure(self, path, people):
+        self.assertEqual(self.admin.post(path + "/acciones/iniciar", json={}).status_code, 422)
+        fields = [dict(tipo="Firma", pagina=1, x=62, y=55+index*53, ancho=140, alto=45, participante=p["clave"])
+                  for index,p in enumerate(people)]
+        fields.append(dict(tipo="Texto", pagina=1, x=62, y=220, ancho=140, alto=35, valor_configurado="Firma de validación"))
+        detail = self.success(self.admin.get(path))
+        self.assertEqual(detail["paginas"], [[385, 560]])
+        self.success(self.admin.put(path, json={"titulo":"Contrato de prueba", "participantes":people, "campos":fields,
+                     "original_sha256":detail["documentos"]["Original"], "revision":detail["contrato"]["revision"]}))
+        self.success(self.admin.post(path + "/acciones/iniciar", json={}))
+
+    def authenticate_guest(self, address, token=None, check_retry=False):
+        guest = self.client()
+        token = token or self.mail.latest_token(address)
+        self.assertEqual(guest.get("/api/externo").status_code, 401)
+        self.success(guest.post("/api/externo/codigo", json={"token":token}))
+        otp = self.mail.latest_otp(address)
+        if check_retry:
+            self.assertEqual(guest.post("/api/externo/verificar", json={
+                "token":token, "codigo":"999999" if otp != "999999" else "000000"}).status_code, 401)
+        self.success(guest.post("/api/externo/verificar", json={"token":token,"codigo":otp}))
+        self.assertEqual(guest.post("/api/externo/verificar", json={"token":token,"codigo":otp}).status_code, 409)
+        return guest
+
+    def test_sequential_external_delivery_and_audit(self):
+        _, _, creator = self.new_user("Irene", self.admin)
+        member, address, uid = self.new_user("Manuel")
+        outsider, _, _ = self.new_user("Foraneo")
+        org = self.create_org(self.admin, "Organización de prueba")
+        other_org = self.create_org(outsider, "Otro tenant")
+        self.assertEqual(self.admin.put(f"{ROUTES}/{org}/integrantes/{creator}", json={"rol":None}).status_code, 409)
+        self.success(self.admin.post(f"{ROUTES}/{org}/invitaciones", json={"correo":address,"rol":"Miembro"}))
+        invite = self.mail.latest_token(address)
+        self.assertEqual(outsider.post("/api/membresia/aceptar",json={"token":invite}).status_code, 403)
+        self.success(member.post("/api/membresia/aceptar", json={"token":invite}))
+        cid = self.upload(org)
+        path = f"{ROUTES}/{org}/contratos/{cid}"
+        self.assertEqual(outsider.get(path).status_code, 404)
+        self.assertEqual(outsider.get(f"{ROUTES}/{other_org}/contratos/{cid}/documento/Original?pagina=1").status_code, 404)
+        guest_address = "externo" + self.suffix + "@example.test"
+        self.configure(path, [
+            dict(clave="1",tipo_participante="Interno",id_usuario=uid),
+            dict(clave="2",tipo_participante="Externo",nombre="Firmante externo",correo_electronico=guest_address),
+        ])
+        self.assertEqual(self.admin.post(path + "/firmar",json={"confirmado":True,"trazos":STROKES}).status_code, 403)
+        self.assertEqual(member.post(path + "/acciones/cancelar",json={"confirmado":True}).status_code, 403)
+        self.assertEqual(self.admin.put(path, json={"titulo":"Cambio","participantes":[],"campos":[]}).status_code, 409)
+        self.assertTrue(member.get(path + "/documento/Original?pagina=1").content.startswith(b"\x89PNG"))
+        self.assertFalse(any(m[0]==guest_address for m in self.mail.messages))
+        token = member.cookies.get("webm_sesion")
+        def try_sign(_):
+            client = self.client(cookies={"webm_sesion":token})
+            return client.post(path + "/firmar",json={"confirmado":True,"trazos":STROKES}).status_code
+        with ThreadPoolExecutor(2) as team:
+            self.assertEqual(sorted(team.map(try_sign, range(2))), [200,403])
+        first = self.mail.latest_token(guest_address)
+        self.success(self.admin.post(path + "/acciones/reenviar", json={}))
+        guest = self.authenticate_guest(guest_address, check_retry=True)
+        self.assertEqual(guest.post("/api/externo/codigo",json={"token":first}).status_code, 401)
+        payload = self.success(guest.get("/api/externo"))
+        self.assertEqual(len(payload["participantes"]), 1)
+        self.assertEqual(payload["propio"],payload["turno"])
+        self.success(guest.post("/api/externo/firmar",json={"confirmado":True,"trazos":STROKES}))
+        self.assertEqual(guest.get("/api/externo").status_code, 401)
+        self.assertEqual(self.success(self.admin.get(path))["contrato"]["estado"], "Completado")
+        delivery = self.authenticate_guest(guest_address)
+        self.assertEqual(delivery.get("/api/externo/documento/Original?pagina=1").status_code, 403)
+        audit = self.success(self.admin.get(path + "/auditoria"))
+        self.assertTrue(audit["cadena_integra"])
+        self.assertEqual(len([e for e in audit["eventos"] if e["tipo_evento"]=="FirmaConfirmada"]),2)
+        self.assertFalse(self.success(member.get(path + "/auditoria"))["completa"])
+        anchor = audit["corte"]
+        self.assertTrue(self.success(self.admin.get(path + "/auditoria", params={
+            "secuencia":anchor["secuencia"], "hash":anchor["hash"]}))["cadena_integra"])
+        self.assertFalse(self.success(self.admin.get(path + "/auditoria", params={
+            "secuencia":anchor["secuencia"], "hash":"1"*64}))["cadena_integra"])
+        signed = delivery.get("/api/externo/documento/Final")
+        trail = delivery.get("/api/externo/documento/AuditTrail")
+        self.assertEqual(signed.status_code, 200)
+        self.assertEqual(trail.status_code, 200)
+        with fitz.open(stream=signed.content) as file:
+            self.assertIn("Firma de validación", file[0].get_text())
+            self.assertEqual(len(file[0].get_images()), 2)
+        with fitz.open(stream=trail.content) as file:
+            self.assertIn(anchor["hash"], "".join(page.get_text() for page in file))
+        if shutil.which("pdfsig"):
+            final = self.path / "signed.pdf"
+            final.write_bytes(signed.content)
+            inspected = subprocess.run(["pdfsig",final], capture_output=True, text=True, check=True)
+            self.assertIn("Signature is Valid", inspected.stdout)
+        with self.assertRaises(Exception):
+            with self.db.transaction() as tx:
+                tx.execute("UPDATE evento_auditoria SET tipo_evento='alterado' WHERE id_contrato=?", (cid,))
+        self.success(member.post("/api/cuenta/salir"))
+        self.assertEqual(member.get(path).status_code, 401)
+
+    def test_rejection_successor_and_recovery(self):
+        _, _, uid = self.new_user("Auditoria", self.admin)
+        org = self.create_org(self.admin, "Pruebas de cierre")
+        cid = self.upload(org)
+        path = f"{ROUTES}/{org}/contratos/{cid}"
+        self.configure(path, [dict(clave="1",tipo_participante="Interno",id_usuario=uid)])
+        self.success(self.admin.post(path + "/rechazar", json={"confirmado":True,"motivo":"Actualizar cláusula"}))
+        self.assertEqual(self.admin.post(path + "/firmar",json={"confirmado":True,"trazos":STROKES}).status_code, 403)
+        successor = self.success(self.admin.post(path+"/acciones/sucesor",json={}))["id_contrato"]
+        self.assertEqual(self.admin.post(path+"/acciones/sucesor",json={}).status_code,409)
+        new_path = f"{ROUTES}/{org}/contratos/{successor}"
+        draft = self.success(self.admin.get(new_path))
+        self.assertEqual(draft["contrato"]["id_contrato_anterior"], cid)
+        self.assertEqual(draft["participantes"][0]["estado_participacion"], "Pendiente")
+        self.success(self.admin.post(new_path+"/acciones/iniciar",json={}))
+        signer = self.docs.sign
+        def unavailable(_):
+            raise OSError("fallo simulado")
+        self.docs.sign = unavailable
+        result = self.success(self.admin.post(new_path+"/firmar",json={"confirmado":True,"trazos":STROKES}))
+        self.assertTrue(result["aviso"])
+        pending = self.success(self.admin.get(new_path))
+        self.assertEqual(pending["contrato"]["estado"],"EnProceso")
+        self.assertIsNone(pending["turno"])
+        self.assertEqual(self.admin.get(new_path+"/documento/Final").status_code,404)
+        self.docs.sign = signer
+        self.success(self.admin.post(new_path+"/acciones/cerrar",json={}))
+        self.success(self.admin.post(new_path+"/acciones/cerrar",json={}))
+        history = self.success(self.admin.get(new_path+"/auditoria"))["eventos"]
+        self.assertEqual(len([r for r in history if r["tipo_evento"]=="Finalizacion"]),1)
+
+
+    def test_cancellation_during_generation_and_membership_changes(self):
+        _, _, owner = self.new_user("Creador", self.admin)
+        gestor, gestor_email, gid = self.new_user("Gestor")
+        peer, peer_email, _ = self.new_user("Par")
+        org = self.create_org(self.admin, "Concurrencia")
+        for client, address, role in [(gestor, gestor_email, "GestorContratos"), (peer, peer_email, "Administrador")]:
+            self.success(self.admin.post(f"{ROUTES}/{org}/invitaciones", json={"correo":address,"rol":role}))
+            self.success(client.post("/api/membresia/aceptar", json={"token":self.mail.latest_token(address)}))
+        cid = self.upload(org)
+        path = f"{ROUTES}/{org}/contratos/{cid}"
+        self.assertEqual(gestor.get(path).status_code,404)
+        self.success(peer.post(path+"/acciones/reasignar",json={"id_usuario":gid}))
+        self.assertTrue(self.success(gestor.get(path))["gestiona"])
+        self.configure(path,[dict(clave="1",tipo_participante="Interno",id_usuario=owner)])
+        started, proceed = Event(), Event()
+        signer = self.docs.sign
+        def paused(blob):
+            started.set()
+            if not proceed.wait(10):
+                raise RuntimeError("La prueba no liberó el cierre")
+            return signer(blob)
+        self.docs.sign = paused
+        try:
+            with ThreadPoolExecutor(1) as executor:
+                signing = executor.submit(self.admin.post,path+"/firmar",json={"confirmado":True,"trazos":STROKES})
+                try:
+                    self.assertTrue(started.wait(8))
+                    self.success(peer.put(f"{ROUTES}/{org}/integrantes/{gid}",json={"rol":None}))
+                    self.assertEqual(gestor.get(path).status_code,404)
+                    self.success(peer.post(path+"/acciones/cancelar",json={"confirmado":True}))
+                finally:
+                    proceed.set()
+                self.success(signing.result(timeout=15))
+        finally:
+            self.docs.sign = signer
+        self.assertEqual(self.success(peer.get(path))["contrato"]["estado"],"Cancelado")
+        self.assertEqual(peer.get(path+"/documento/Final").status_code,404)
+        self.assertEqual(peer.post(path+"/acciones/sucesor",json={}).status_code,409)
+        self.assertEqual(len([e for e in self.success(peer.get(path+"/auditoria"))["eventos"] if
+                              e["tipo_evento"]=="FirmaConfirmada"]),1)
+
+
+if __name__ == "__main__":
+    unittest.main()

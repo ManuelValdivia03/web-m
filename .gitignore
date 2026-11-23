@@ -1,0 +1,7 @@
+.env
+secrets/
+.venv/
+local/
+__pycache__/
+*.pyc
+caddy-local.crt

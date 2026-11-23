@@ -1,0 +1,23 @@
+services:
+  init-secrets:
+    build: .
+    user: "0"
+    entrypoint: ["/bin/sh", "/app/webm/init-secrets.sh", "/run/webm"]
+    command: []
+    network_mode: none
+    volumes:
+      - webm-secrets:/run/webm
+
+  app:
+    depends_on:
+      init-secrets:
+        condition: service_completed_successfully
+    environment:
+      WEBM_CERT_KEY: /run/webm/current/plataforma.key
+      WEBM_CERT: /run/webm/current/plataforma.crt
+      WEBM_OTP_KEY_FILE: /run/webm/current/otp.key
+    volumes:
+      - webm-secrets:/run/webm:ro
+
+volumes:
+  webm-secrets:

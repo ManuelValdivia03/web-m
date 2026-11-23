@@ -1,0 +1,325 @@
+import {activeStates, api, app, authLayout, date, empty, esc, formHandler, labels, logo, modal, options, roles, status, toast} from './ui.js';
+import {renderContract} from './contract-ui.js';
+
+let user, organizations = [], selectedOrg = Number(localStorage.getItem('webm-org')), view = 'contratos';
+const initial = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
+let contract = initial ? {org:Number(initial[1]), id:Number(initial[2])} : null;
+let membershipToken = location.pathname === '/invitacion' ? location.hash.slice(1) : '';
+let externalToken = location.pathname === '/externo' ? location.hash.slice(1) : '';
+if (membershipToken || externalToken) history.replaceState(null, '', location.pathname);
+
+const orgData = () => organizations.find(org => org.id_organizacion === selectedOrg);
+const canCreate = () => ['Administrador','GestorContratos'].includes(orgData()?.rol);
+const orgApi = () => '/organizaciones/' + selectedOrg;
+const navItems = [
+  ['contratos', '▤', 'Contratos'],
+  ['equipo', '◉', 'Integrantes'],
+  ['perfil', '◷', 'Mi perfil'],
+];
+
+function loginScreen(register = false) {
+  authLayout(register ? 'Crear cuenta' : 'Iniciar sesión',
+    membershipToken ? 'Usa el correo al que se envió la invitación de la organización.' :
+    register ? 'Regístrate para crear una organización o aceptar una invitación.' : 'Accede a tu espacio de trabajo.',
+    '<form class="stack">' + (register ? '<label>Nombre completo<input name="nombre" required maxlength="150" autocomplete="name"></label>' : '') +
+    '<label>Correo electrónico<input type="email" name="correo" required maxlength="254" autocomplete="email"></label>' +
+    '<label>Contraseña<input type="password" name="contrasena" required maxlength="128" ' +
+    (register ? 'minlength="12" autocomplete="new-password"><span class="muted micro">Al menos 12 caracteres.</span>' : 'autocomplete="current-password">') +
+    '</label><p class="error" role="alert"></p><button class="primary" type="submit">' +
+    (register ? 'Crear cuenta' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
+    '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en WEB M?') +
+    '</span><button class="text-button" id="toggle-auth">' + (register ? 'Inicia sesión' : 'Crear cuenta') + '</button></div>');
+  document.querySelector('#toggle-auth').onclick = () => loginScreen(!register);
+  formHandler(app.querySelector('form'), async data => {
+    await api('/cuenta/' + (register ? 'registro' : 'sesion'), {method:'POST', data:Object.fromEntries(data)});
+    await init();
+  });
+}
+
+async function refreshOrganizations(preferred = selectedOrg) {
+  organizations = await api('/organizaciones');
+  selectedOrg = organizations.some(org => org.id_organizacion === preferred) ? preferred : organizations[0]?.id_organizacion;
+  if (selectedOrg) localStorage.setItem('webm-org', selectedOrg);
+}
+function openContract(org, id) {
+  selectedOrg = org;
+  contract = {org, id};
+  view = 'contratos';
+  history.pushState(null, '', '/contratos/' + org + '/' + id);
+  showWorkspace().catch(error => toast(error.message, true));
+}
+function goto(next) {
+  contract = null;
+  view = next;
+  if (location.pathname !== '/') history.pushState(null, '', '/');
+  return showWorkspace();
+}
+async function operation(fn) {
+  try { await fn(); }
+  catch (error) { toast(error.message, true); }
+}
+function createOrganization() {
+  modal('Crear organización',
+    '<label>Nombre de la organización<input name="nombre" placeholder="Ej. Departamento jurídico" maxlength="180" required></label>' +
+    '<button class="primary" type="submit">Crear organización</button>', async data => {
+      const result = await api('/organizaciones', {method:'POST', data:Object.fromEntries(data)});
+      await refreshOrganizations(result.id_organizacion);
+      await goto('contratos');
+      toast('Organización creada.');
+    });
+}
+function createContract() {
+  modal('Nuevo contrato',
+    '<p class="muted small">Carga el PDF original. Podrás agregar firmantes y campos en el borrador.</p>' +
+    '<label>Título<input name="titulo" required maxlength="180" placeholder="Ej. Contrato de prestación de servicios"></label>' +
+    '<label>Documento PDF<input name="archivo" type="file" accept=".pdf,application/pdf" required>' +
+    '<span class="muted micro">Hasta 10 MB.</span></label><button class="primary" type="submit">Crear borrador</button>',
+    async data => {
+      const saved = await api(orgApi() + '/contratos', {method:'POST', file:data.get('archivo'), title:data.get('titulo').trim()});
+      openContract(selectedOrg, saved.id_contrato);
+      toast('Borrador creado.');
+    });
+}
+function shell() {
+  const org = orgData();
+  if (view === 'equipo' && !canCreate()) view = 'contratos';
+  const current = navItems.find(item => item[0] === view)[2];
+  const initials = user.nombre.split(/\s+/).slice(0,2).map(word => word.charAt(0).toUpperCase()).join('');
+  app.innerHTML = '<div class="shell"><aside class="sidebar">' + logo() + '<div class="org-switch">' +
+    '<label for="org-switch">Organización activa</label><select id="org-switch"' + (org ? '' : ' disabled') + '>' +
+    (org ? options(organizations.map(o => [o.id_organizacion,o.nombre]), selectedOrg) : '<option>Sin organización</option>') +
+    '</select><button id="new-org">＋ Crear organización</button></div>' +
+    '<nav class="nav" aria-label="Navegación principal">' + navItems.filter(([item]) => item !== 'equipo' || canCreate())
+      .map(([id, icon, name]) => '<button data-nav="' + id + '"' + (id === view ? ' aria-current="page"' : '') + '><span class="nav-symbol" aria-hidden="true">' + icon + '</span>' + name + '</button>').join('') +
+    '</nav><div class="identity"><span class="avatar" aria-hidden="true">' + esc(initials) + '</span>' +
+    '<div style="min-width:0"><strong>' + esc(user.nombre) + '</strong><small>' + esc(user.correo_electronico) + '</small></div>' +
+    '<button id="sign-out" title="Cerrar sesión" aria-label="Cerrar sesión">↪</button></div></aside><div>' +
+    '<div class="topbar"><span>' + (org ? esc(org.nombre) + ' / ' : '') + '<strong>' + current + '</strong></span>' +
+    (org ? '<span class="role">' + labels[org.rol] + '</span>' : '') +
+    '</div><section class="content" id="workspace"></section></div></div>';
+  document.querySelector('#new-org').onclick = createOrganization;
+  document.querySelector('#org-switch').onchange = event => {
+    selectedOrg = Number(event.target.value);
+    localStorage.setItem('webm-org', selectedOrg);
+    operation(() => goto('contratos'));
+  };
+  app.querySelectorAll('[data-nav]').forEach(button => { button.onclick = () => operation(() => goto(button.dataset.nav)); });
+  document.querySelector('#sign-out').onclick = () => operation(async () => {
+    await api('/cuenta/salir', {method:'POST'});
+    user = null;
+    contract = null;
+    history.replaceState(null, '', '/');
+    loginScreen();
+  });
+  return document.querySelector('#workspace');
+}
+function dashboard(target, contracts) {
+  const categories = [
+    ['▤', 'Todos los contratos', contracts.length, ''],
+    ['◷', 'En firma', contracts.filter(c => activeStates.has(c.estado)).length, 'amber'],
+    ['✓', 'Completados', contracts.filter(c => c.estado === 'Completado').length, 'green'],
+    ['▧', 'Borradores', contracts.filter(c => c.estado === 'Borrador').length, 'gray'],
+  ];
+  const states = ['Borrador','PendienteFirma','EnProceso','Completado','Rechazado','Cancelado'];
+  target.innerHTML = '<header class="page-header"><div><h1>Contratos</h1><p>Consulta tus documentos y el avance de cada flujo de firma.</p></div>' +
+    (canCreate() ? '<button class="primary" id="new-contract">＋ Nuevo contrato</button>' : '') + '</header>' +
+    '<div class="stats">' + categories.map(([icon, label, count, theme]) =>
+      '<section class="stat"><div class="row"><span class="symbol ' + theme + '" aria-hidden="true">' + icon +
+      '</span><span class="small muted">' + label + '</span></div><strong>' + count + '</strong></section>').join('') + '</div>' +
+    '<section class="card"><div class="card-head"><h2>Documentos</h2></div><div class="toolbar">' +
+    '<input id="search" type="search" aria-label="Buscar contratos" placeholder="Buscar por nombre o ID…">' +
+    '<select id="state-filter" aria-label="Filtrar por estado">' + options([['','Todos los estados'], ...states.map(x => [x,labels[x]])]) +
+    '</select></div><div id="contract-list" style="margin-top:1rem"></div></section>';
+  const create = target.querySelector('#new-contract');
+  if (create) create.onclick = createContract;
+  const list = target.querySelector('#contract-list');
+  function filter() {
+    const query = target.querySelector('#search').value.trim().toLocaleLowerCase('es-MX');
+    const state = target.querySelector('#state-filter').value;
+    const subset = contracts.filter(c => (!state || state === c.estado) &&
+      (!query || c.titulo.toLocaleLowerCase('es-MX').includes(query) || String(c.id_contrato) === query));
+    if (!subset.length) {
+      list.innerHTML = empty(contracts.length ? 'Sin resultados' : 'Aún no hay contratos',
+        contracts.length ? 'Cambia el filtro o el texto de búsqueda.' :
+        canCreate() ? 'Crea un borrador para configurar tu primer flujo de firma.' : 'Aquí aparecerán los contratos que te asignen.',
+        !contracts.length && canCreate() ? '<button class="secondary" data-empty-create>Crear contrato</button>' : '');
+      if (list.querySelector('[data-empty-create]')) list.querySelector('[data-empty-create]').onclick = createContract;
+      return;
+    }
+    list.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Contrato</th><th>Estado</th><th>Creado</th><th>ID</th></tr></thead><tbody>' +
+      subset.map(c => '<tr><td><button class="link-button" data-contract="' + c.id_contrato + '">' + esc(c.titulo) +
+        '</button></td><td>' + status(c.estado) + '</td><td>' + date(c.fecha_creacion) + '</td><td>#' + c.id_contrato + '</td></tr>').join('') + '</tbody></table></div>';
+    list.querySelectorAll('[data-contract]').forEach(button => { button.onclick = () => openContract(selectedOrg, Number(button.dataset.contract)); });
+  }
+  target.querySelector('#search').oninput = filter;
+  target.querySelector('#state-filter').onchange = filter;
+  filter();
+}
+async function team(target) {
+  const members = await api(orgApi() + '/integrantes');
+  const admin = orgData().rol === 'Administrador';
+  target.innerHTML = '<header class="page-header"><div><h1>Integrantes</h1><p>Consulta la pertenencia y los roles de esta organización.</p></div>' +
+    (admin ? '<button class="primary" id="invite-member">＋ Invitar integrante</button>' : '') + '</header>' +
+    '<section class="card table-wrap"><table><thead><tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>Acciones</th></tr></thead><tbody>' +
+    members.map(person => '<tr><td><strong>' + esc(person.nombre) + '</strong></td><td>' + esc(person.correo_electronico) +
+      '</td><td>' + esc(labels[person.rol]) + '</td><td class="row">' +
+      (admin ? '<button class="secondary" data-edit="' + person.id_usuario + '">Cambiar rol</button>' : '') +
+      (admin || person.id_usuario === user.id_usuario ? '<button class="danger" data-remove="' + person.id_usuario + '">' +
+        (person.id_usuario === user.id_usuario ? 'Abandonar' : 'Retirar') + '</button>' : '') + '</td></tr>').join('') + '</tbody></table></section>';
+  const memberOptions = current => '<select name="rol" required>' + options(roles.map(r => [r,labels[r]]), current) + '</select>';
+  if (admin) target.querySelector('#invite-member').onclick = () => modal('Invitar integrante',
+    '<label>Correo electrónico<input type="email" name="correo" maxlength="254" required></label><label>Rol' +
+    memberOptions('Miembro') + '</label><button class="primary" type="submit">Enviar invitación</button>',
+    async data => {
+      const result = await api(orgApi() + '/invitaciones', {method:'POST', data:Object.fromEntries(data)});
+      toast(result.aviso || 'Invitación enviada.');
+    });
+  target.querySelectorAll('[data-edit]').forEach(button => {
+    const person = members.find(p => p.id_usuario === Number(button.dataset.edit));
+    button.onclick = () => modal('Cambiar rol',
+      '<p>' + esc(person.nombre) + '</p><label>Rol' + memberOptions(person.rol) +
+      '</label><button class="primary" type="submit">Guardar rol</button>', async data => {
+        await api(orgApi() + '/integrantes/' + person.id_usuario, {method:'PUT', data:Object.fromEntries(data)});
+        await refreshOrganizations();
+        await showWorkspace();
+        toast('Rol actualizado.');
+      });
+  });
+  target.querySelectorAll('[data-remove]').forEach(button => {
+    const person = members.find(p => p.id_usuario === Number(button.dataset.remove));
+    const own = person.id_usuario === user.id_usuario;
+    button.onclick = () => modal(own ? 'Abandonar organización' : 'Retirar integrante',
+      '<p>' + (own ? 'Se revocará tu acceso a esta organización.' : 'Se revocará el acceso de ' + esc(person.nombre) + '.') +
+      '</p><button class="danger" type="submit">Confirmar</button>', async () => {
+        await api(orgApi() + '/integrantes/' + person.id_usuario, {method:'PUT', data:{rol:null}});
+        await refreshOrganizations();
+        await showWorkspace();
+        toast('Pertenencia finalizada.');
+      });
+  });
+}
+function profile(target) {
+  target.innerHTML = '<header class="page-header"><div><h1>Mi perfil</h1><p>Actualiza tu nombre y correo electrónico.</p></div></header>' +
+    '<section class="card" style="max-width:580px"><form class="stack">' +
+    '<label>Nombre<input name="nombre" required maxlength="150" value="' + esc(user.nombre) + '"></label>' +
+    '<label>Correo electrónico<input type="email" name="correo" required maxlength="254" value="' + esc(user.correo_electronico) + '"></label>' +
+    '<label>Contraseña actual<input type="password" name="contrasena" autocomplete="current-password">' +
+    '<span class="muted micro">Requerida para cambiar el correo electrónico.</span></label>' +
+    '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Guardar cambios</button></div></form></section>';
+  if (orgData()?.rol === 'Miembro') {
+    target.insertAdjacentHTML('beforeend', '<section class="card row space" style="max-width:580px"><div><h2>Organización activa</h2>' +
+      '<p class="muted small">' + esc(orgData().nombre) + '</p></div><button class="danger" id="leave-org">Abandonar organización</button></section>');
+    target.querySelector('#leave-org').onclick = () => modal('Abandonar organización',
+      '<p>Se revocará tu acceso a esta organización.</p><button class="danger" type="submit">Confirmar</button>', async () => {
+        await api(orgApi() + '/integrantes/' + user.id_usuario, {method:'PUT', data:{rol:null}});
+        await refreshOrganizations();
+        await goto('contratos');
+        toast('Pertenencia finalizada.');
+      });
+  }
+  formHandler(target.querySelector('form'), async form => {
+    user = await api('/cuenta', {method:'PUT', data:Object.fromEntries(form)});
+    await showWorkspace();
+    toast('Perfil actualizado.');
+  });
+}
+
+async function showWorkspace() {
+  const target = shell();
+  if (view === 'perfil') return profile(target);
+  if (!selectedOrg) {
+    target.innerHTML = '<header class="page-header"><div><h1>Organizaciones</h1><p>Crea una organización o acepta una invitación para comenzar.</p></div></header>' +
+      '<section class="card">' + empty('Tu espacio de trabajo está vacío', 'Los contratos y los roles se asignan por organización.',
+        '<button class="primary" id="empty-create-org">＋ Crear organización</button>') + '</section>';
+    target.querySelector('#empty-create-org').onclick = createOrganization;
+    return;
+  }
+  target.innerHTML = '<p class="help" role="status">Cargando…</p>';
+  try {
+    if (view === 'equipo') return await team(target);
+    if (contract) {
+      return await renderContract(target, {
+        base:'/organizaciones/' + contract.org + '/contratos/' + contract.id,
+        orgBase:'/organizaciones/' + contract.org,
+        goBack:() => goto('contratos'), open:id => openContract(contract.org,id),
+      });
+    }
+    dashboard(target, await api(orgApi() + '/contratos'));
+  } catch (error) {
+    if (error.status === 401) { loginScreen(); return; }
+    target.innerHTML = '<section class="card">' + empty('No se pudo abrir esta vista', error.message,
+      '<button class="secondary" id="back-dash">Volver a contratos</button>') + '</section>';
+    target.querySelector('#back-dash').onclick = () => operation(() => goto('contratos'));
+  }
+}
+function membershipScreen() {
+  authLayout('Invitación a una organización', 'Aceptarás la invitación con ' + user.correo_electronico + '.',
+    '<form class="stack"><p class="error" role="alert"></p><button class="primary" type="submit">Aceptar invitación</button></form>' +
+    '<button class="text-button" id="change-account">Cambiar de cuenta</button>');
+  document.querySelector('#change-account').onclick = () => operation(async () => {
+    await api('/cuenta/salir', {method:'POST'});
+    loginScreen();
+  });
+  formHandler(app.querySelector('form'), async () => {
+    const joined = await api('/membresia/aceptar', {method:'POST', data:{token:membershipToken}});
+    membershipToken = '';
+    await refreshOrganizations(joined.id_organizacion);
+    await goto('contratos');
+    toast('Invitación aceptada.');
+  });
+}
+async function externalScreen() {
+  if (!externalToken) {
+    app.innerHTML = '<div class="topbar" style="background:var(--nav)">' + logo() + '</div><section class="content guest-content" id="workspace"></section>';
+    const target = document.querySelector('#workspace');
+    try {
+      await renderContract(target, {base:'/externo', external:true});
+    } catch (error) {
+      authLayout('Acceso por invitación', 'Abre el enlace que recibiste por correo para verificar tu acceso.',
+        '<p class="error">' + esc(error.message) + '</p>');
+    }
+    return;
+  }
+  authLayout('Verifica tu correo', 'Solicita el código de seis dígitos para acceder a tu contrato.',
+    '<button class="secondary" id="send-code">Enviar código</button><p class="error" id="send-error" role="alert"></p>' +
+    '<form hidden class="stack"><label>Código de verificación<input name="codigo" inputmode="numeric" autocomplete="one-time-code" ' +
+    'maxlength="6" required pattern="[0-9]{6}"></label><p class="error" role="alert"></p><button class="primary" type="submit">Verificar código</button></form>');
+  const button = document.querySelector('#send-code');
+  const form = app.querySelector('form');
+  button.onclick = async () => {
+    button.disabled = true;
+    document.querySelector('#send-error').textContent = '';
+    try {
+      await api('/externo/codigo', {method:'POST', data:{token:externalToken}});
+      form.hidden = false;
+      form.querySelector('input').focus();
+      button.textContent = 'Reenviar código';
+      toast('Código enviado.');
+    } catch (error) { document.querySelector('#send-error').textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  formHandler(form, async data => {
+    await api('/externo/verificar', {method:'POST', data:{token:externalToken,codigo:data.get('codigo')}});
+    externalToken = '';
+    await externalScreen();
+  });
+}
+async function init() {
+  if (location.pathname === '/externo') return externalScreen();
+  try {
+    user = await api('/cuenta');
+    if (membershipToken) return membershipScreen();
+    await refreshOrganizations(contract?.org || selectedOrg);
+    await showWorkspace();
+  } catch (error) {
+    loginScreen();
+    if (error.status !== 401) toast(error.message, true);
+  }
+}
+window.addEventListener('popstate', () => {
+  const match = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
+  contract = match ? {org:Number(match[1]), id:Number(match[2])} : null;
+  if (contract) { selectedOrg = contract.org; view = 'contratos'; }
+  if (user) operation(showWorkspace);
+});
+init();

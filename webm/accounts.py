@@ -1,0 +1,186 @@
+"""Casos de uso de cuentas, sesiones y organizaciones."""
+from datetime import timedelta
+from time import time
+import os
+
+from .adapters import new_password, opaque_token, password_matches, token_hash
+from .domain import ROLES, clean, digest, email, now, require
+
+
+def throttle(db, key, seconds, maximum):
+    key = digest(key.encode())
+    current = int(time())
+    with db.transaction() as tx:
+        prefix = "INSERT OR IGNORE" if tx.sqlite else "INSERT IGNORE"
+        tx.execute(f"{prefix} INTO limite_solicitud (clave,inicio,intentos) VALUES (?,?,0)", (key, current))
+        row = tx.one("SELECT inicio,intentos FROM limite_solicitud WHERE clave=? FOR UPDATE", key)
+        started, count = row["inicio"], row["intentos"]
+        if current - started >= seconds:
+            started, count = current, 0
+        require(count < maximum, "Demasiados intentos. Vuelve a intentarlo más tarde.", 429)
+        tx.execute("UPDATE limite_solicitud SET inicio=?,intentos=? WHERE clave=?", (started, count+1, key))
+
+
+def membership(tx, org, user):
+    return tx.one("""SELECT * FROM membresia_organizacion WHERE id_organizacion_activa=?
+                  AND id_usuario=?""", org, user)
+
+
+def locked_org(tx, org):
+    record = tx.one("SELECT * FROM organizacion WHERE id_organizacion=? FOR UPDATE", org)
+    require(record, "Organización inexistente o sin acceso.", 404)
+    return record
+
+
+def role_in(tx, org, user, roles=ROLES):
+    member = membership(tx, org, user)
+    require(member and member["rol"] in roles, "Organización inexistente o sin acceso.", 404)
+    return member["rol"]
+
+
+class Accounts:
+    def __init__(self, db, mailer):
+        self.db, self.mailer = db, mailer
+        self.idle = timedelta(minutes=int(os.getenv("WEBM_SESSION_IDLE_MIN", "30")))
+
+    def register(self, data, ip):
+        throttle(self.db, f"registro:{ip}", 900, 8)
+        name, address = clean(data.get("nombre"), 150, "Nombre"), email(data.get("correo"))
+        credential = new_password(data.get("contrasena"))
+        with self.db.transaction() as tx:
+            require(not tx.one("SELECT id_usuario FROM usuario WHERE correo_electronico=?", address),
+                    "Ya existe una cuenta con ese correo.", 409)
+            user = tx.add("usuario", nombre=name, correo_electronico=address, credencial_autenticacion=credential)
+            return self.open_session(tx, user)
+
+    def login(self, data, ip):
+        address = email(data.get("correo"))
+        throttle(self.db, f"login:ip:{ip}", 900, 35)
+        throttle(self.db, f"login:correo:{address}", 900, 8)
+        with self.db.transaction(write=False) as tx:
+            row = tx.one("SELECT * FROM usuario WHERE correo_electronico=?", address)
+        valid = password_matches(data.get("contrasena"), row["credencial_autenticacion"] if row else None)
+        require(valid, "Correo o contraseña incorrectos.", 401)
+        with self.db.transaction() as tx:
+            return self.open_session(tx, row["id_usuario"])
+
+    @staticmethod
+    def open_session(tx, user):
+        instant, token = now(), opaque_token()
+        tx.add("sesion_usuario", id_usuario=user, hash_token_sesion=token_hash(token),
+               fecha_creacion=instant, fecha_ultima_actividad=instant, fecha_expiracion=instant+timedelta(hours=12))
+        return token
+
+    def session(self, token):
+        verifier = token_hash(token)
+        instant = now()
+        with self.db.transaction() as tx:
+            session = tx.one("""SELECT id_usuario,id_sesion,fecha_ultima_actividad
+                FROM sesion_usuario WHERE hash_token_sesion=? AND fecha_revocacion IS NULL AND
+                fecha_expiracion>? AND fecha_ultima_actividad>=?""", verifier, instant, instant-self.idle)
+            require(session, "Inicia sesión para continuar.", 401)
+            if str(session["fecha_ultima_actividad"]) < str(instant-timedelta(seconds=60)):
+                tx.execute("""UPDATE sesion_usuario SET fecha_ultima_actividad=?
+                           WHERE id_sesion=? AND fecha_revocacion IS NULL AND fecha_ultima_actividad<?""",
+                           (instant, session["id_sesion"], instant))
+            return session["id_usuario"]
+
+    def logout(self, token):
+        with self.db.transaction() as tx:
+            tx.execute("UPDATE sesion_usuario SET fecha_revocacion=? WHERE hash_token_sesion=? AND fecha_revocacion IS NULL",
+                       (now(), token_hash(token)))
+
+    def profile(self, user, data=None):
+        with self.db.transaction(write=data is not None) as tx:
+            row = tx.one("SELECT * FROM usuario WHERE id_usuario=?" + (" FOR UPDATE" if data else ""), user)
+            if data is not None:
+                name, address = clean(data.get("nombre"), 150, "Nombre"), email(data.get("correo"))
+                if address != row["correo_electronico"]:
+                    require(password_matches(data.get("contrasena"), row["credencial_autenticacion"]),
+                            "Confirma tu contraseña para cambiar el correo.", 403)
+                    require(not tx.one("SELECT id_usuario FROM usuario WHERE correo_electronico=?", address),
+                            "Ya existe una cuenta con ese correo.", 409)
+                tx.execute("UPDATE usuario SET nombre=?,correo_electronico=? WHERE id_usuario=?", (name,address,user))
+                row.update(nombre=name, correo_electronico=address)
+            return {key: row[key] for key in ("id_usuario", "nombre", "correo_electronico")}
+
+    def organizations(self, user):
+        with self.db.transaction(write=False) as tx:
+            return tx.all("""SELECT o.id_organizacion,o.nombre,m.rol FROM membresia_organizacion m JOIN
+                organizacion o ON o.id_organizacion=m.id_organizacion_activa WHERE m.id_usuario=?
+                ORDER BY o.nombre,o.id_organizacion""", user)
+
+    def create_organization(self, user, data):
+        name = clean(data.get("nombre"), 180, "Organización")
+        with self.db.transaction() as tx:
+            instant = now()
+            org = tx.add("organizacion", nombre=name, fecha_creacion=instant)
+            tx.add("membresia_organizacion", id_organizacion=org, id_usuario=user,
+                   rol="Administrador", fecha_ingreso=instant)
+            return org
+
+    def members(self, user, org):
+        with self.db.transaction(write=False) as tx:
+            role_in(tx, org, user, ("Administrador", "GestorContratos"))
+            return tx.all("""SELECT u.id_usuario,u.nombre,u.correo_electronico,m.rol
+              FROM membresia_organizacion m JOIN usuario u ON u.id_usuario=m.id_usuario
+              WHERE m.id_organizacion_activa=? ORDER BY u.nombre,u.id_usuario""", org)
+
+    def change_member(self, user, org, target, data):
+        role = data.get("rol")
+        require(role is None or role in ROLES, "Rol inválido.")
+        with self.db.transaction() as tx:
+            locked_org(tx, org)
+            roles = ROLES if user == target and role is None else ("Administrador",)
+            role_in(tx, org, user, roles)
+            member = membership(tx, org, target)
+            require(member, "Integrante no disponible.", 404)
+            if member["rol"] == "Administrador" and role != "Administrador":
+                count = tx.one("""SELECT COUNT(*) AS total FROM membresia_organizacion
+                        WHERE id_organizacion_activa=? AND rol='Administrador'""", org)["total"]
+                require(count > 1, "La organización debe conservar al menos un administrador.", 409)
+            if role is None:
+                tx.execute("UPDATE membresia_organizacion SET fecha_salida=? WHERE id_membresia=?",
+                           (now(), member["id_membresia"]))
+            else:
+                tx.execute("UPDATE membresia_organizacion SET rol=? WHERE id_membresia=?",
+                           (role, member["id_membresia"]))
+
+    def membership_invitation(self, user, org, data):
+        address, role = email(data.get("correo")), data.get("rol")
+        require(role in ROLES, "Rol inválido.")
+        token, instant = opaque_token(), now()
+        with self.db.transaction() as tx:
+            organization = locked_org(tx, org)
+            role_in(tx, org, user, ("Administrador",))
+            existing = tx.one("SELECT id_usuario FROM usuario WHERE correo_electronico=?", address)
+            require(not existing or not membership(tx, org, existing["id_usuario"]), "Ese correo ya pertenece a la organización.", 409)
+            tx.execute("""UPDATE invitacion_membresia SET estado=CASE WHEN fecha_expiracion<=? THEN 'Expirada' ELSE 'Revocada' END
+                       WHERE id_organizacion=? AND correo_pendiente=?""", (instant, org, address))
+            tx.add("invitacion_membresia", id_organizacion=org, id_invitador=user, correo_destino=address,
+                   rol_propuesto=role, hash_token=token_hash(token), fecha_emision=instant,
+                   fecha_expiracion=instant+timedelta(days=7), estado="Pendiente")
+        return address, "Invitación a una organización en WEB M", (
+            f"Te invitaron a {organization['nombre']}. Inicia sesión con este correo y acepta la invitación.\n"
+            + self.mailer.link("/invitacion", token))
+
+    def accept_membership(self, user, data):
+        hashed = token_hash(data.get("token"))
+        with self.db.transaction() as tx:
+            draft = tx.one("SELECT id_organizacion FROM invitacion_membresia WHERE hash_token=?", hashed)
+            require(draft, "Invitación inválida o vencida.", 404)
+            org = draft["id_organizacion"]
+            locked_org(tx, org)
+            instant = now()
+            invitation = tx.one("""SELECT * FROM invitacion_membresia WHERE hash_token=?
+                AND estado='Pendiente' AND fecha_expiracion>?""", hashed, instant)
+            require(invitation, "Invitación inválida o vencida.", 404)
+            account = tx.one("SELECT correo_electronico FROM usuario WHERE id_usuario=? FOR UPDATE", user)
+            require(account["correo_electronico"] == invitation["correo_destino"],
+                    "Inicia sesión con el correo al que se envió esta invitación.", 403)
+            require(not membership(tx, org, user), "Ya perteneces a esta organización.", 409)
+            tx.add("membresia_organizacion", id_usuario=user, id_organizacion=org,
+                   rol=invitation["rol_propuesto"], fecha_ingreso=instant)
+            tx.execute("""UPDATE invitacion_membresia SET estado='Aceptada',fecha_aceptacion=?,id_usuario_aceptante=?
+                       WHERE id_invitacion_membresia=?""", (instant,user,invitation["id_invitacion_membresia"]))
+            return org
