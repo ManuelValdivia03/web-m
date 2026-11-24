@@ -5,8 +5,6 @@ let user, organizations = [], selectedOrg = Number(localStorage.getItem('webm-or
 const initial = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
 let contract = initial ? {org:Number(initial[1]), id:Number(initial[2])} : null;
 let membershipToken = location.pathname === '/invitacion' ? location.hash.slice(1) : '';
-let externalToken = location.pathname === '/externo' ? location.hash.slice(1) : '';
-if (externalToken) history.replaceState(null, '', location.pathname);
 
 const orgData = () => organizations.find(org => org.id_organizacion === selectedOrg);
 const canCreate = () => ['Administrador','GestorContratos'].includes(orgData()?.rol);
@@ -316,6 +314,7 @@ async function openMembershipInvitation() {
   }
 }
 async function externalScreen() {
+  const externalToken = location.hash.slice(1);
   if (!externalToken) {
     app.innerHTML = '<div class="topbar" style="background:var(--nav)">' + logo() + '</div><section class="content guest-content" id="workspace"></section>';
     const target = document.querySelector('#workspace');
@@ -330,7 +329,7 @@ async function externalScreen() {
   authLayout('Verifica tu correo', 'Solicita el código de seis dígitos para acceder a tu contrato.',
     '<div class="row"><button class="secondary" id="send-code">Enviar código</button>' + mailLink() +
     '</div><p class="error" id="send-error" role="alert"></p>' +
-    '<form hidden class="stack"><label>Código de verificación<input name="codigo" inputmode="numeric" autocomplete="one-time-code" ' +
+    '<form class="stack"><label>Código de verificación<input name="codigo" inputmode="numeric" autocomplete="one-time-code" ' +
     'maxlength="6" required pattern="[0-9]{6}"></label><p class="error" role="alert"></p><button class="primary" type="submit">Verificar código</button></form>');
   const button = document.querySelector('#send-code');
   const form = app.querySelector('form');
@@ -339,7 +338,6 @@ async function externalScreen() {
     document.querySelector('#send-error').textContent = '';
     try {
       const result = await api('/externo/codigo', {method:'POST', data:{token:externalToken}});
-      form.hidden = false;
       form.querySelector('input').focus();
       button.textContent = 'Reenviar código';
       mailFeedback(result, 'Código solicitado.');
@@ -348,7 +346,7 @@ async function externalScreen() {
   };
   formHandler(form, async data => {
     await api('/externo/verificar', {method:'POST', data:{token:externalToken,codigo:data.get('codigo')}});
-    externalToken = '';
+    history.replaceState(history.state, '', location.pathname + location.search);
     await externalScreen();
   });
 }
@@ -365,6 +363,7 @@ async function init() {
   }
 }
 window.addEventListener('popstate', () => {
+  if (location.pathname === '/externo') return operation(externalScreen);
   const match = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
   contract = match ? {org:Number(match[1]), id:Number(match[2])} : null;
   if (contract) { selectedOrg = contract.org; view = 'contratos'; }

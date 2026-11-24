@@ -15,6 +15,11 @@ from .domain import (ACTIVE, RuleError, active_signer, can_manage, clean, digest
 
 
 class Contracts:
+    CREATOR_NOTICE = {
+        "Rechazado": "Un participante rechazó el contrato",
+        "Completado": "El contrato se completó",
+    }
+
     def __init__(self, db, vault, pdf, mailer, otp_key):
         self.db, self.vault, self.pdf, self.mailer, self.otp_key = db, vault, pdf, mailer, otp_key
         self.otp_minutes = int(os.getenv("WEBM_OTP_MIN", "10"))
@@ -333,6 +338,11 @@ class Contracts:
             contract = self.row(tx, contract_id, org)
             _, manager, _, participants = self.authorize(tx, contract, user)
             require(manager, "Sin permisos para reenviar.", 403)
+            if data.get("destino") == "creador":
+                state = contract["estado"]
+                require(state in self.CREATOR_NOTICE, "El aviso está disponible para contratos rechazados o completados.", 409)
+                self.event(tx, contract, "ReenvioAvisoCreador", ("Usuario", user), ip, estado=state)
+                return self.creator_notice(tx, contract, state)
             if contract["estado"] == "Completado":
                 person = next((p for p in participants if p["id_participante"] == data.get("id_participante")
                                and p["tipo_participante"] == "Externo"), None)
@@ -482,9 +492,10 @@ class Contracts:
             tx.execute("UPDATE contrato SET estado='Rechazado' WHERE id_contrato=?", (cid,))
             self.close_invitations(tx, cid)
             self.event(tx, contract, "Rechazo", actor, ip, participante=str(person["id_participante"]), motivo=reason)
-            return self.creator_notice(tx, contract, "Un participante rechazó el contrato")
+            return self.creator_notice(tx, contract, "Rechazado")
 
-    def creator_notice(self, tx, contract, label):
+    def creator_notice(self, tx, contract, state):
+        label = self.CREATOR_NOTICE[state]
         address = tx.one("SELECT correo_electronico FROM usuario WHERE id_usuario=?", contract["id_creador"])
         return address["correo_electronico"], label, (
             f"{label}: «{contract['titulo']}».\n" +
@@ -545,7 +556,7 @@ class Contracts:
                 self.record_document(tx, contract_id, "AuditTrail", trail_saved)
                 tx.add("evento_auditoria", **closing)
                 tx.execute("UPDATE contrato SET estado='Completado' WHERE id_contrato=?", (contract_id,))
-                messages = [self.creator_notice(tx, contract, "El contrato se completó")]
+                messages = [self.creator_notice(tx, contract, "Completado")]
                 for person in participants:
                     if person["tipo_participante"] == "Externo":
                         messages.append(self.new_external_invitation(tx, contract, person, True))

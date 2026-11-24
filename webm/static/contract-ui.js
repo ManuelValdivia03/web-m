@@ -3,7 +3,8 @@ import {activeStates, api, date, empty, esc, formHandler, mailFeedback, modal, o
 const events = {
   Creacion:'Contrato creado', EdicionBorrador:'Configuración actualizada', SustitucionOriginal:'PDF original sustituido',
   Inicio:'Flujo iniciado', InvitacionFirma:'Invitación de firma emitida', InvitacionEntrega:'Invitación de descarga emitida',
-  ReenvioTurno:'Notificación de turno reenviada', CodigoSolicitado:'Código solicitado', CodigoIncorrecto:'Código incorrecto',
+  ReenvioTurno:'Notificación de turno reenviada', ReenvioAvisoCreador:'Reenvío de aviso al creador solicitado',
+  CodigoSolicitado:'Código solicitado', CodigoIncorrecto:'Código incorrecto',
   CorreoVerificado:'Correo verificado', Acceso:'Acceso al contrato', FirmaConfirmada:'Firma confirmada',
   Rechazo:'Contrato rechazado', Cancelacion:'Contrato cancelado', SucesorCreado:'Nueva versión creada',
   Reasignacion:'Responsable reasignado', Finalizacion:'Cierre documental', Descarga:'Documento descargado',
@@ -149,6 +150,12 @@ export async function renderContract(target, config) {
         const result = await action('sucesor');
         open(result.id_contrato);
       }));
+  }
+  if (detail.gestiona && (c.estado === 'Rechazado' || c.estado === 'Completado')) {
+    actionButton('aviso-creador','Reenviar aviso al creador','secondary', async () => {
+      const result = await action('reenviar', {destino:'creador'});
+      mailFeedback(result, 'Se solicitó el reenvío al creador.');
+    });
   }
   if (detail.administra) {
     actionButton('responsable','Cambiar responsable','secondary', () => modal('Cambiar responsable del contrato',

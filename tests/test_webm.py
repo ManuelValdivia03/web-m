@@ -142,7 +142,7 @@ class Workflow(unittest.TestCase):
         self.assertTrue(self.mail.latest_token(payload["correo"]))
 
     def test_sequential_external_delivery_and_audit(self):
-        _, _, creator = self.new_user("Irene", self.admin)
+        _, creator_address, creator = self.new_user("Irene", self.admin)
         member, address, uid = self.new_user("Manuel")
         outsider, _, _ = self.new_user("Foraneo")
         org = self.create_org(self.admin, "Organización de prueba")
@@ -171,6 +171,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.admin.put(path, json={"titulo":"Cambio","participantes":[],"campos":[]}).status_code, 409)
         self.assertTrue(member.get(path + "/documento/Original?pagina=1").content.startswith(b"\x89PNG"))
         self.assertFalse(any(m[0]==guest_address for m in self.mail.messages))
+        resend_creator = {"destino":"creador"}
+        self.assertEqual(self.admin.post(path + "/acciones/reenviar", json=resend_creator).status_code, 409)
         token = member.cookies.get("webm_sesion")
         def try_sign(_):
             client = self.client(cookies={"webm_sesion":token})
@@ -187,10 +189,15 @@ class Workflow(unittest.TestCase):
         self.success(guest.post("/api/externo/firmar",json={"confirmado":True,"trazos":STROKES}))
         self.assertEqual(guest.get("/api/externo").status_code, 401)
         self.assertEqual(self.success(self.admin.get(path))["contrato"]["estado"], "Completado")
+        self.assertEqual(member.post(path + "/acciones/reenviar", json=resend_creator).status_code, 403)
+        self.assertEqual(self.success(self.admin.post(path + "/acciones/reenviar", json=resend_creator))["correos"],
+                         {"aceptados": 1, "fallidos": 0})
+        self.assertEqual(self.mail.messages[-1][:2], (creator_address, "El contrato se completó"))
         delivery = self.authenticate_guest(guest_address)
         self.assertEqual(delivery.get("/api/externo/documento/Original?pagina=1").status_code, 403)
         audit = self.success(self.admin.get(path + "/auditoria"))
         self.assertTrue(audit["cadena_integra"])
+        self.assertEqual(len([e for e in audit["eventos"] if e["tipo_evento"] == "ReenvioAvisoCreador"]), 1)
         self.assertEqual(len([e for e in audit["eventos"] if e["tipo_evento"]=="FirmaConfirmada"]),2)
         self.assertFalse(self.success(member.get(path + "/auditoria"))["completa"])
         anchor = audit["corte"]
@@ -219,12 +226,19 @@ class Workflow(unittest.TestCase):
         self.assertEqual(member.get(path).status_code, 401)
 
     def test_rejection_successor_and_recovery(self):
-        _, _, uid = self.new_user("Auditoria", self.admin)
+        _, creator_address, uid = self.new_user("Auditoria", self.admin)
         org = self.create_org(self.admin, "Pruebas de cierre")
         cid = self.upload(org)
         path = f"{ROUTES}/{org}/contratos/{cid}"
         self.configure(path, [dict(clave="1",tipo_participante="Interno",id_usuario=uid)])
-        self.success(self.admin.post(path + "/rechazar", json={"confirmado":True,"motivo":"Actualizar cláusula"}))
+        with patch.object(self.mail, "send", side_effect=SMTPDataError(450, b"Temporary failure")):
+            result = self.success(self.admin.post(path + "/rechazar", json={
+                "confirmado":True,"motivo":"Actualizar cláusula"}))
+        self.assertEqual(result["correos"], {"aceptados": 0, "fallidos": 1})
+        self.assertEqual(self.success(self.admin.get(path))["contrato"]["estado"], "Rechazado")
+        self.assertEqual(self.success(self.admin.post(path + "/acciones/reenviar", json={"destino":"creador"}))["correos"],
+                         {"aceptados": 1, "fallidos": 0})
+        self.assertEqual(self.mail.messages[-1][:2], (creator_address, "Un participante rechazó el contrato"))
         self.assertEqual(self.admin.post(path + "/firmar",json={"confirmado":True,"trazos":STROKES}).status_code, 403)
         successor = self.success(self.admin.post(path+"/acciones/sucesor",json={}))["id_contrato"]
         self.assertEqual(self.admin.post(path+"/acciones/sucesor",json={}).status_code,409)

@@ -44,6 +44,8 @@ La instalación local envía invitaciones, avisos y códigos a [Mailpit](http://
 
 Para comprobarlo, invita a un integrante o inicia un flujo con un firmante externo. Abre el mensaje en Mailpit. En el acceso externo, pulsa **Enviar código** y vuelve a la bandeja para leer el OTP. Los enlaces locales se abren desde el equipo donde corre Quorum. El volumen de Mailpit conserva los mensajes nuevos entre reinicios y recreaciones del contenedor.
 
+Los responsables pueden usar **Reenviar aviso al creador** en contratos rechazados o completados. El reenvío queda registrado en la auditoría.
+
 ## Enviar correo a buzones reales
 
 Si usas Gmail como remitente y tu cuenta admite contraseñas de aplicación, activa la verificación en dos pasos y genera una contraseña de aplicación. Añade estos valores a tu archivo `.env` local y conserva la configuración de MySQL que ya tiene.
@@ -91,7 +93,26 @@ Configura un dominio HTTPS que puedan abrir los destinatarios, el mismo origen e
 
 Monta en modo de solo lectura las llaves, el certificado y la clave HMAC. La cuenta de aplicación del ejemplo utiliza UID 10001. Establece `WEBM_CERT_PASSWORD` en el servicio cuando la clave PEM esté cifrada. Custodia por separado el certificado, la clave privada y la CA de HTTPS. Los límites de sesión y OTP se pueden ajustar mediante `WEBM_SESSION_IDLE_MIN`, `WEBM_OTP_MIN` y `WEBM_OTP_ATTEMPTS` en el entorno del servicio. El ejemplo usa 30 minutos de inactividad, OTP de 10 minutos y cinco intentos por código.
 
-Para un respaldo consistente, detén el servicio de aplicación temporalmente y respalda el esquema y los datos de MySQL, el volumen privado y los secretos por separado. Conserva los permisos del volumen y de los archivos. Restaura primero en un entorno aislado y compara hashes mediante la vista de auditoría. Los objetos que quedaron privados tras un fallo deben cotejarse con las referencias vigentes e históricas antes de cualquier limpieza. Las metas de rendimiento, disponibilidad y recuperación requieren medición en el entorno de despliegue.
+### Respaldo y restauración
+
+El script de respaldo requiere Python 3.11 o posterior en el equipo y se ejecuta desde la raíz del repositorio. Consulta el nombre de tu proyecto con `docker compose ls` y sustituye `web-m` si aparece otro nombre. En Windows usa ambos archivos Compose y agrega `--windows` al script. En Linux omite `-f compose.windows.yaml` y `--windows`.
+
+```powershell
+docker compose -p web-m -f compose.yaml -f compose.windows.yaml stop web app
+python scripts/respaldo.py crear local/quorum-copia --proyecto web-m --windows
+docker compose -p web-m -f compose.yaml -f compose.windows.yaml up -d
+```
+
+El respaldo contiene los datos de MySQL, los documentos privados y sus huellas SHA-256. Conserva esta carpeta en almacenamiento privado y guarda por separado el certificado, la llave de firma y la clave OTP de la instalación. En Windows esos archivos se encuentran en `/run/webm/current` dentro del servicio `app`. En Linux se encuentran en la carpeta `secrets/`. Guarda también la configuración necesaria para reconstruir el entorno. Programa la frecuencia de copia según tu despliegue.
+
+Para restaurar, utiliza un proyecto Compose nuevo con la misma versión del esquema y volúmenes vacíos. El script valida el respaldo antes de importar.
+
+```powershell
+docker compose -p quorum-restauracion -f compose.yaml -f compose.windows.yaml up -d --wait db
+python scripts/respaldo.py restaurar local/quorum-copia --proyecto quorum-restauracion --windows
+```
+
+Monta los secretos de la instalación original en el entorno restaurado antes de arrancar la aplicación. Si pruebas ambos entornos en el mismo equipo, detén el entorno original antes de iniciar el restaurado para liberar los puertos. Comprueba que puedes descargar un contrato firmado y su comprobante, y verifica ambos desde **Auditoría**. Si la importación falla después de copiar archivos, reintenta con otro proyecto vacío. Las metas de rendimiento y disponibilidad requieren medición en el entorno de despliegue.
 
 ## Pruebas de desarrollo
 
