@@ -31,7 +31,7 @@ export function options(items, selected) {
   ).join('');
 }
 export function logo() {
-  return '<div class="brand"><img src="/static/foliario.png" alt="" width="42" height="42"><span>Foliario</span></div>';
+  return '<div class="brand"><img src="/static/quorum.png" alt="" width="42" height="42"><span>Quorum</span></div>';
 }
 export function setMailMode(settings) {
   localMail = settings.correo_local === true;
@@ -101,7 +101,7 @@ export function authLayout(title, subtitle, body) {
   app.innerHTML = '<div class="sign-shell"><aside class="sign-side">' + logo() +
     '<div class="stationery" aria-hidden="true"><div class="folder"></div><div class="folio-paper">' +
     '<div class="folio-lines"></div><div class="folio-signature"></div></div>' +
-    '<div class="folio-seal"><img alt="" src="/static/foliario.png" width="56" height="56"></div></div>' +
+    '<div class="folio-seal"><img alt="" src="/static/quorum.png" width="56" height="56"></div></div>' +
     '</aside><div class="sign-main"><section class="card">' +
     '<div class="card-head"><h1>' + esc(title) + '</h1><p class="help">' + esc(subtitle) + '</p></div>' +
     body + '</section></div></div>';

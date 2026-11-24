@@ -43,7 +43,7 @@ services:
       SMTP_HOST: ${SMTP_HOST:-mail}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_MODE: ${SMTP_MODE:-}
-      SMTP_FROM: "${SMTP_FROM:-Foliario <foliario@example.test>}"
+      SMTP_FROM: "${SMTP_FROM:-Quorum <quorum@example.test>}"
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:

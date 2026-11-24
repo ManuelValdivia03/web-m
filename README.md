@@ -1,4 +1,4 @@
-# Foliario
+# Quorum
 
 Aplicación para organizar contratos PDF, definir flujos secuenciales de firma manuscrita y emitir un PDF final con firma criptográfica de plataforma y un comprobante de auditoría.
 
@@ -12,7 +12,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\configurar-local.ps1
 
 El script genera las credenciales en `.env` si el archivo aún no existe y levanta la aplicación. Docker genera el certificado de firma y la clave OTP en el volumen privado `webm-secrets`. Conserva `.env` y ese volumen para mantener el acceso a la base de datos y las llaves de la plataforma al reiniciar.
 
-Abre [Foliario](https://localhost:8443) y [Mailpit](http://localhost:8025). Para consultar el estado, apagar la aplicación o exportar la CA de HTTPS local, usa los mismos archivos de Compose:
+Abre [Quorum](https://localhost:8443) y [Mailpit](http://localhost:8025). Para consultar el estado, apagar la aplicación o exportar la CA de HTTPS local, usa los mismos archivos de Compose:
 
 ```powershell
 docker compose -f compose.yaml -f compose.windows.yaml ps
@@ -30,7 +30,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Abre [Foliario](https://localhost:8443) y crea tu cuenta y una organización. El correo de este entorno se captura en [Mailpit](http://localhost:8025). Para que el navegador confíe en el HTTPS local, instala en tu equipo la CA de Caddy. Puedes exportarla con este comando y retirarla del almacén de confianza cuando termine la prueba.
+Abre [Quorum](https://localhost:8443) y crea tu cuenta y una organización. El correo de este entorno se captura en [Mailpit](http://localhost:8025). Para que el navegador confíe en el HTTPS local, instala en tu equipo la CA de Caddy. Puedes exportarla con este comando y retirarla del almacén de confianza cuando termine la prueba.
 
 ```sh
 docker compose cp web:/data/caddy/pki/authorities/local/root.crt ./caddy-local.crt
@@ -40,9 +40,9 @@ El certificado X.509 generado para el entorno local es autofirmado y corresponde
 
 ## Correo de prueba
 
-La instalación local envía invitaciones, avisos y códigos a [Mailpit](http://localhost:8025). Ahí aparecen incluso si el destinatario escrito es una cuenta de Gmail u Outlook. La bandeja de esa cuenta solo recibe mensajes cuando configuras un SMTP real, descrito más adelante. En Foliario, **Bandeja de prueba** abre Mailpit y cada operación indica si el servidor de correo aceptó el envío.
+La instalación local envía invitaciones, avisos y códigos a [Mailpit](http://localhost:8025). Ahí aparecen incluso si el destinatario escrito es una cuenta de Gmail u Outlook. La bandeja de esa cuenta solo recibe mensajes cuando configuras un SMTP real, descrito más adelante. En Quorum, **Bandeja de prueba** abre Mailpit y cada operación indica si el servidor de correo aceptó el envío.
 
-Para comprobarlo, invita a un integrante o inicia un flujo con un firmante externo. Abre el mensaje en Mailpit. En el acceso externo, pulsa **Enviar código** y vuelve a la bandeja para leer el OTP. Los enlaces locales se abren desde el equipo donde corre Foliario. El volumen de Mailpit conserva los mensajes nuevos entre reinicios y recreaciones del contenedor.
+Para comprobarlo, invita a un integrante o inicia un flujo con un firmante externo. Abre el mensaje en Mailpit. En el acceso externo, pulsa **Enviar código** y vuelve a la bandeja para leer el OTP. Los enlaces locales se abren desde el equipo donde corre Quorum. El volumen de Mailpit conserva los mensajes nuevos entre reinicios y recreaciones del contenedor.
 
 ## Enviar correo a buzones reales
 
@@ -53,11 +53,11 @@ SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_MODE=starttls
 SMTP_USER=tu-cuenta@gmail.com
-SMTP_FROM="Foliario <tu-cuenta@gmail.com>"
+SMTP_FROM="Quorum <tu-cuenta@gmail.com>"
 SMTP_PASSWORD=contraseña_de_aplicacion_sin_espacios
 ```
 
-Vuelve a ejecutar el script de arranque y emite una invitación nueva. El remitente autorizado se configura con `SMTP_USER` y `SMTP_FROM`. El destinatario se selecciona en Foliario. Si `WEBM_URL` apunta a `localhost`, el enlace del mensaje solo abre Foliario en la computadora que lo ejecuta. Para compañeros que firman desde sus propios equipos, consulta la sección de despliegue.
+Vuelve a ejecutar el script de arranque y emite una invitación nueva. El remitente autorizado se configura con `SMTP_USER` y `SMTP_FROM`. El destinatario se selecciona en Quorum. Si `WEBM_URL` apunta a `localhost`, el enlace del mensaje solo abre Quorum en la computadora que lo ejecuta. Para compañeros que firman desde sus propios equipos, consulta la sección de despliegue.
 
 - [Contraseñas de aplicación de Google](https://support.google.com/accounts/answer/185833)
 - [Configuración SMTP de Gmail](https://support.google.com/a/answer/176600)

@@ -81,7 +81,7 @@ class Mailer:
         self.mode = os.getenv("SMTP_MODE") or ("plain" if self.host == "mail" else "starttls")
         if self.mode not in ("starttls", "ssl", "plain"):
             raise ValueError("SMTP_MODE inválido.")
-        self.sender = os.getenv("SMTP_FROM", "Foliario <foliario@example.test>")
+        self.sender = os.getenv("SMTP_FROM", "Quorum <quorum@example.test>")
         self.username = os.getenv("SMTP_USER")
         self.password = os.getenv("SMTP_PASSWORD")
         self.local_mail = (self.host == "mail" and self.port == 1025 and self.mode == "plain"

@@ -29,7 +29,7 @@ function loginScreen(register = false, invitation = null) {
     (register ? 'minlength="12" autocomplete="new-password"><span class="muted micro">Al menos 12 caracteres.</span>' : 'autocomplete="current-password">') +
     '</label><p class="error" role="alert"></p><button class="primary" type="submit">' +
     (register ? 'Crear cuenta' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
-    '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en Foliario?') +
+    '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en Quorum?') +
     '</span><button class="text-button" id="toggle-auth">' + (register ? 'Inicia sesión' : 'Crear cuenta') + '</button></div>');
   document.querySelector('#toggle-auth').onclick = () => loginScreen(!register, invitation);
   formHandler(app.querySelector('form'), async data => {
@@ -298,7 +298,7 @@ function membershipScreen(invitation) {
 async function openMembershipInvitation() {
   if (!membershipToken) {
     authLayout('Invitación de organización', 'Abre el enlace completo que recibiste por correo.',
-      '<a class="button secondary" href="/">Ir a Foliario</a>');
+      '<a class="button secondary" href="/">Ir a Quorum</a>');
     return;
   }
   try {
@@ -312,7 +312,7 @@ async function openMembershipInvitation() {
     membershipScreen(invitation);
   } catch (error) {
     authLayout('Invitación no disponible', error.message,
-      '<a class="button secondary" href="/">Ir a Foliario</a>');
+      '<a class="button secondary" href="/">Ir a Quorum</a>');
   }
 }
 async function externalScreen() {

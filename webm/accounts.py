@@ -160,7 +160,7 @@ class Accounts:
             tx.add("invitacion_membresia", id_organizacion=org, id_invitador=user, correo_destino=address,
                    rol_propuesto=role, hash_token=token_hash(token), fecha_emision=instant,
                    fecha_expiracion=instant+timedelta(days=7), estado="Pendiente")
-        return address, "Invitación a una organización en Foliario", (
+        return address, "Invitación a una organización en Quorum", (
             f"Te invitaron a {organization['nombre']}. Abre el enlace e inicia sesión o crea una cuenta con este correo.\n"
             + self.mailer.link("/invitacion", token))
 

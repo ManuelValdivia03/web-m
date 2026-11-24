@@ -43,10 +43,10 @@ try {
     if ($LASTEXITCODE -ne 0) {
         & docker @composeArgs ps -a
         & docker @composeArgs logs --tail 60 app web
-        throw 'Docker Compose no pudo iniciar Foliario. Revisa el estado y los registros anteriores.'
+        throw 'Docker Compose no pudo iniciar Quorum. Revisa el estado y los registros anteriores.'
     }
 
-    Write-Host 'Foliario: https://localhost:8443'
+    Write-Host 'Quorum: https://localhost:8443'
     Write-Host 'Correo de prueba: http://localhost:8025'
 } finally {
     Pop-Location
