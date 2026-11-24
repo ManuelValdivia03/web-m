@@ -217,7 +217,7 @@ td:last-child, th:last-child { padding-right: 1.16rem; }
   bottom: 12%; right: 10%; display: grid; place-items: center; width: 25%; aspect-ratio: 1; transform: rotate(-10deg);
   border-radius: 50%; background: #e1ac67; border: 5px double #916f45; box-shadow: 2px 4px 10px #13251856;
 }
-.folio-seal img { width: 54%; height: auto; }
+.folio-seal img { width: 54%; height: auto; border-radius: 16%; }
 .sign-main { padding: 3rem 1.25rem; display: grid; place-items: center; }
 .sign-main > section { width: min(100%, 440px); }
 .sign-main .card { padding: 0; background: transparent; border: none; }
