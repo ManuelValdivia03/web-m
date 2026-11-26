@@ -2,6 +2,7 @@ import {activeStates, api, app, authLayout, date, empty, esc, formHandler, label
 import {renderContract} from './contract-ui.js';
 
 let user, organizations = [], selectedOrg = Number(localStorage.getItem('webm-org')), view = 'contratos';
+let passwordMin = 15, passwordMax = 128;
 const initial = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
 let contract = initial ? {org:Number(initial[1]), id:Number(initial[2])} : null;
 let membershipToken = location.pathname === '/invitacion' ? location.hash.slice(1) : '';
@@ -15,6 +16,8 @@ const navItems = [
   ['perfil', 'Mi perfil'],
 ];
 
+const passwordGuidance = () => 'Usa de ' + passwordMin + ' a ' + passwordMax + ' caracteres. Puedes usar una frase con espacios.';
+
 function loginScreen(register = false, invitation = null) {
   const invitedEmail = invitation ? ' value="' + esc(invitation.correo) + '" readonly' : '';
   authLayout(register ? 'Crear cuenta' : 'Iniciar sesión',
@@ -23,9 +26,11 @@ function loginScreen(register = false, invitation = null) {
     '<form class="stack">' + (register ? '<label>Nombre completo<input name="nombre" required maxlength="150" autocomplete="name"></label>' : '') +
     '<label>Correo electrónico<input type="email" name="correo" required maxlength="254" autocomplete="email"' +
     invitedEmail + '></label>' +
-    '<label>Contraseña<input type="password" name="contrasena" required maxlength="128" ' +
-    (register ? 'minlength="12" autocomplete="new-password"><span class="muted micro">Al menos 12 caracteres.</span>' : 'autocomplete="current-password">') +
-    '</label><p class="error" role="alert"></p><button class="primary" type="submit">' +
+    '<label>Contraseña<input type="password" name="contrasena" required ' +
+    (register ? 'autocomplete="new-password" aria-describedby="registration-password-help"></label>' +
+      '<span id="registration-password-help" class="muted micro">' + passwordGuidance() + '</span>' :
+      'autocomplete="current-password"></label>') +
+    '<p class="error" role="alert"></p><button class="primary" type="submit">' +
     (register ? 'Crear cuenta' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
     '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en Quorum?') +
     '</span><button class="text-button" id="toggle-auth">' + (register ? 'Inicia sesión' : 'Crear cuenta') + '</button></div>');
@@ -221,7 +226,13 @@ function profile(target) {
     '<label>Correo electrónico<input type="email" name="correo" required maxlength="254" value="' + esc(user.correo_electronico) + '"></label>' +
     '<label>Contraseña actual<input type="password" name="contrasena" autocomplete="current-password">' +
     '<span class="muted micro">Requerida para cambiar el correo electrónico.</span></label>' +
-    '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Guardar cambios</button></div></form></section>';
+    '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Guardar cambios</button></div></form></section>' +
+    '<section class="card" style="max-width:580px"><h2>Cambiar contraseña</h2><form id="change-password" class="stack">' +
+    '<label>Contraseña actual<input type="password" name="actual" required autocomplete="current-password"></label>' +
+    '<label>Nueva contraseña<input type="password" name="nueva" required autocomplete="new-password" aria-describedby="new-password-help"></label>' +
+    '<span id="new-password-help" class="muted micro">' + passwordGuidance() + '</span>' +
+    '<label>Confirma la nueva contraseña<input type="password" name="confirmacion" required autocomplete="new-password"></label>' +
+    '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Cambiar contraseña</button></div></form></section>';
   if (orgData()?.rol === 'Miembro') {
     target.insertAdjacentHTML('beforeend', '<section class="card row space" style="max-width:580px"><div><h2>Organización activa</h2>' +
       '<p class="muted small">' + esc(orgData().nombre) + '</p></div><button class="danger" id="leave-org">Abandonar organización</button></section>');
@@ -237,6 +248,15 @@ function profile(target) {
     user = await api('/cuenta', {method:'PUT', data:Object.fromEntries(form)});
     await showWorkspace();
     toast('Perfil actualizado.');
+  });
+  const changePassword = target.querySelector('#change-password');
+  formHandler(changePassword, async form => {
+    const actual = form.get('actual');
+    const nueva = form.get('nueva').normalize('NFC');
+    if (nueva !== form.get('confirmacion').normalize('NFC')) throw new Error('Las contraseñas nuevas no coinciden.');
+    await api('/cuenta/contrasena', {method:'PUT', data:{actual,nueva}});
+    changePassword.reset();
+    toast('Contraseña actualizada. Se cerraron tus otras sesiones.');
   });
 }
 
@@ -378,4 +398,8 @@ window.addEventListener('popstate', () => {
   if (contract) { selectedOrg = contract.org; view = 'contratos'; }
   if (user) operation(showWorkspace);
 });
-api('/aplicacion').then(setMailMode).catch(() => {}).then(init);
+api('/aplicacion').then(settings => {
+  setMailMode(settings);
+  passwordMin = settings.contrasena_minima ?? passwordMin;
+  passwordMax = settings.contrasena_maxima ?? passwordMax;
+}).catch(() => {}).then(init);

@@ -15,7 +15,7 @@ from uuid import uuid4
 import fitz
 from fastapi.testclient import TestClient
 
-from webm.adapters import Vault
+from webm.adapters import Vault, password_key
 from webm.app import create_app
 from webm.db import Database
 from webm.documents import Documents
@@ -140,6 +140,61 @@ class Workflow(unittest.TestCase):
         self.assertEqual(result["correos"], {"aceptados": 1, "fallidos": 0})
         self.assertIsNone(result["aviso"])
         self.assertTrue(self.mail.latest_token(payload["correo"]))
+
+    def test_password_policy_and_session_rotation(self):
+        address = f"credenciales{self.suffix}@example.test"
+        register = "/api/cuenta/registro"
+        login = "/api/cuenta/sesion"
+        change = "/api/cuenta/contrasena"
+        user = {"nombre": "Contrato de Prueba", "correo": address}
+        for invalid in ("abcde12345abcd", "passwordpassword", "contrato de prueba", "x" * 129):
+            with self.subTest(invalid=invalid):
+                failed = self.admin.post(register, json=user | {"contrasena": invalid})
+                self.assertEqual(failed.status_code, 422, failed.text)
+
+        passphrase = "café sobre mesa de madera"
+        self.success(self.admin.post(register, json=user | {"contrasena": passphrase}))
+        uid = self.success(self.admin.get("/api/cuenta"))["id_usuario"]
+        session = self.client()
+        self.success(session.post(login, json={"correo": address, "contrasena": passphrase.replace("é", "e\u0301")}))
+        with self.db.transaction() as tx:
+            legacy = "antigua-clave"
+            salt = bytes(16)
+            saved = f"scrypt${salt.hex()}${password_key(legacy, salt).hex()}"
+            tx.execute("UPDATE usuario SET credencial_autenticacion=? WHERE id_usuario=?", (saved, uid))
+        self.success(session.post(login, json={"correo": address, "contrasena": legacy}))
+        replacement = "estrellas " + "🌟" * 118
+        self.assertEqual(self.admin.put(change, json={"actual": "equivocada", "nueva": replacement}).status_code, 403)
+        self.assertEqual(self.admin.put(change, json={"actual": legacy, "nueva": "passwordpassword"}).status_code, 422)
+        old_cookie = self.admin.cookies.get("webm_sesion")
+        self.success(self.admin.put(change, json={"actual": legacy, "nueva": replacement}))
+        self.assertNotEqual(self.admin.cookies.get("webm_sesion"), old_cookie)
+        self.assertEqual(self.success(self.admin.get("/api/cuenta"))["id_usuario"], uid)
+        self.assertEqual(session.get("/api/cuenta").status_code, 401)
+        self.assertEqual(session.post(login, json={"correo": address, "contrasena": legacy}).status_code, 401)
+        self.success(session.post(login, json={"correo": address, "contrasena": replacement}))
+        profile = {"nombre": user["nombre"], "correo": f"nuevo{self.suffix}@example.test"}
+        for _ in range(2):
+            self.assertEqual(self.admin.put("/api/cuenta", json=profile | {"contrasena": legacy}).status_code, 403)
+        self.assertEqual(self.admin.put(change, json={"actual": replacement, "nueva": passphrase}).status_code, 429)
+
+    def test_input_validation(self):
+        _, _, uid = self.new_user("Entradas", self.admin)
+        org = self.create_org(self.admin, "Validación")
+        cid = self.upload(org)
+        path = f"{ROUTES}/{org}/contratos/{cid}"
+        self.assertEqual(self.admin.put(f"{ROUTES}/{org}/integrantes/{uid}", json={}).status_code, 422)
+        self.assertEqual(self.admin.post(ROUTES, json={"nombre": "Empresa\nNueva"}).status_code, 422)
+        self.assertEqual(self.admin.get(f"{ROUTES}/0/contratos").status_code, 422)
+        self.assertEqual(self.admin.get(path + "/documento/Original?pagina=0").status_code, 422)
+        self.assertEqual(self.admin.get(path + "/auditoria?secuencia=0").status_code, 422)
+        self.assertEqual(self.admin.post(path + "/acciones/reasignar", json={"id_usuario": True}).status_code, 422)
+        self.assertEqual(self.admin.post(path + "/acciones/reenviar", json={"id_participante": 1.0}).status_code, 422)
+        self.assertEqual(self.admin.post(ROUTES, content=b"{}", headers={"Content-Type":"text/plain"}).status_code, 415)
+        self.assertEqual(self.admin.post(ROUTES, json={"nombre": "Prueba"}, headers={
+            "Origin":"https://otro.example.test"}).status_code, 403)
+        self.assertEqual(self.admin.post(f"{ROUTES}/{org}/contratos", content=self.pdf,
+            headers={"Content-Type": "text/plain"}).status_code, 415)
 
     def test_sequential_external_delivery_and_audit(self):
         _, creator_address, creator = self.new_user("Irene", self.admin)

@@ -9,9 +9,13 @@ import re
 import secrets
 import smtplib
 import ssl
+from threading import BoundedSemaphore
+from unicodedata import normalize
 from urllib.parse import urlsplit
 
 from .domain import RuleError, digest, require
+
+PASSWORD_JOBS = BoundedSemaphore(2)
 
 
 def opaque_token():
@@ -25,21 +29,31 @@ def token_hash(token):
 
 
 def new_password(password):
-    require(isinstance(password, str) and 12 <= len(password) <= 128,
-            "La contraseña debe tener entre 12 y 128 caracteres.")
     salt = secrets.token_bytes(16)
-    return "scrypt$" + salt.hex() + "$" + password_key(password, salt).hex()
+    return "scrypt-nfc$" + salt.hex() + "$" + password_key(password, salt).hex()
 
 
 def password_key(password, salt):
-    return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**17, r=8, p=1, maxmem=192*1024**2)
+    encoded = password.encode("utf-8")
+    require(PASSWORD_JOBS.acquire(blocking=False), "Hay varias verificaciones en curso. Intenta de nuevo.", 503)
+    try:
+        return hashlib.scrypt(encoded, salt=salt, n=2**17, r=8, p=1, maxmem=192*1024**2)
+    finally:
+        PASSWORD_JOBS.release()
 
 
 def password_matches(password, stored):
-    if not isinstance(password, str) or len(password) > 128:
+    if not isinstance(password, str) or len(password) > 512:
         return False
-    _, salt, expected = stored.split("$") if stored else ("scrypt", "00"*16, "00"*64)
-    actual = password_key(password, bytes.fromhex(salt))
+    scheme, salt, expected = stored.split("$") if stored else ("scrypt-nfc", "00"*16, "00"*64)
+    if scheme == "scrypt-nfc":
+        password = normalize("NFC", password)
+    if len(password) > 128:
+        return False
+    try:
+        actual = password_key(password, bytes.fromhex(salt))
+    except UnicodeEncodeError:
+        return False
     return bool(stored) and hmac.compare_digest(actual, bytes.fromhex(expected))
 
 

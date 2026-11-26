@@ -93,6 +93,12 @@ Configura un dominio HTTPS que puedan abrir los destinatarios, el mismo origen e
 
 Monta en modo de solo lectura las llaves, el certificado y la clave HMAC. La cuenta de aplicación del ejemplo utiliza UID 10001. Establece `WEBM_CERT_PASSWORD` en el servicio cuando la clave PEM esté cifrada. Custodia por separado el certificado, la clave privada y la CA de HTTPS. Los límites de sesión y OTP se pueden ajustar mediante `WEBM_SESSION_IDLE_MIN`, `WEBM_OTP_MIN` y `WEBM_OTP_ATTEMPTS` en el entorno del servicio. El ejemplo usa 30 minutos de inactividad, OTP de 10 minutos y cinco intentos por código.
 
+### Política de contraseñas
+
+Al registrar una cuenta o cambiar su contraseña, Quorum acepta de 15 a 128 caracteres después de normalizar Unicode en NFC. Admite frases con espacios y aplica una lista de bloqueo local para valores comunes, variantes de Quorum y coincidencias con los datos de la cuenta. La lista incluye las entradas de al menos 15 caracteres del listado de Django y conserva su licencia en `webm/common-passwords.LICENSE`. Las credenciales se almacenan con scrypt y sal individual.
+
+Las cuentas existentes pueden usar su contraseña anterior para entrar y actualizarla desde **Mi perfil → Cambiar contraseña**. El cambio requiere la contraseña actual, revoca las sesiones anteriores y emite una nueva para el navegador que solicitó el cambio. La política sigue las recomendaciones de longitud y verificación de [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+
 ### Respaldo y restauración
 
 El script de respaldo requiere Python 3.11 o posterior en el equipo y se ejecuta desde la raíz del repositorio. Consulta el nombre de tu proyecto con `docker compose ls` y sustituye `web-m` si aparece otro nombre. En Windows usa ambos archivos Compose y agrega `--windows` al script. En Linux omite `-f compose.windows.yaml` y `--windows`.

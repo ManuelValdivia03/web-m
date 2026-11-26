@@ -5,6 +5,7 @@ import os
 
 from .adapters import new_password, opaque_token, password_matches, token_hash
 from .domain import ROLES, clean, digest, email, now, require
+from .passwords import checked_password
 
 
 def throttle(db, key, seconds, maximum):
@@ -46,7 +47,7 @@ class Accounts:
     def register(self, data, ip):
         throttle(self.db, f"registro:{ip}", 900, 8)
         name, address = clean(data.get("nombre"), 150, "Nombre"), email(data.get("correo"))
-        credential = new_password(data.get("contrasena"))
+        credential = new_password(checked_password(data.get("contrasena"), name, address))
         with self.db.transaction() as tx:
             require(not tx.one("SELECT id_usuario FROM usuario WHERE correo_electronico=?", address),
                     "Ya existe una cuenta con ese correo.", 409)
@@ -62,6 +63,10 @@ class Accounts:
         valid = password_matches(data.get("contrasena"), row["credencial_autenticacion"] if row else None)
         require(valid, "Correo o contraseña incorrectos.", 401)
         with self.db.transaction() as tx:
+            current = tx.one("SELECT credencial_autenticacion,correo_electronico FROM usuario WHERE id_usuario=? FOR UPDATE",
+                             row["id_usuario"])
+            require(current and current["credencial_autenticacion"] == row["credencial_autenticacion"] and
+                    current["correo_electronico"] == address, "Correo o contraseña incorrectos.", 401)
             return self.open_session(tx, row["id_usuario"])
 
     @staticmethod
@@ -91,18 +96,47 @@ class Accounts:
                        (now(), token_hash(token)))
 
     def profile(self, user, data=None):
-        with self.db.transaction(write=data is not None) as tx:
-            row = tx.one("SELECT * FROM usuario WHERE id_usuario=?" + (" FOR UPDATE" if data else ""), user)
-            if data is not None:
-                name, address = clean(data.get("nombre"), 150, "Nombre"), email(data.get("correo"))
-                if address != row["correo_electronico"]:
-                    require(password_matches(data.get("contrasena"), row["credencial_autenticacion"]),
-                            "Confirma tu contraseña para cambiar el correo.", 403)
-                    require(not tx.one("SELECT id_usuario FROM usuario WHERE correo_electronico=?", address),
-                            "Ya existe una cuenta con ese correo.", 409)
-                tx.execute("UPDATE usuario SET nombre=?,correo_electronico=? WHERE id_usuario=?", (name,address,user))
-                row.update(nombre=name, correo_electronico=address)
+        with self.db.transaction(write=False) as tx:
+            row = tx.one("SELECT id_usuario,nombre,correo_electronico,credencial_autenticacion FROM usuario WHERE id_usuario=?",
+                         user)
+        if data is None:
             return {key: row[key] for key in ("id_usuario", "nombre", "correo_electronico")}
+
+        name, address = clean(data.get("nombre"), 150, "Nombre"), email(data.get("correo"))
+        changing_email = address != row["correo_electronico"]
+        if changing_email:
+            throttle(self.db, f"confirmar-contraseña:{user}", 900, 5)
+            require(password_matches(data.get("contrasena"), row["credencial_autenticacion"]),
+                    "Confirma tu contraseña para cambiar el correo.", 403)
+        with self.db.transaction() as tx:
+            current = tx.one("SELECT correo_electronico,credencial_autenticacion FROM usuario WHERE id_usuario=? FOR UPDATE",
+                             user)
+            require(current["correo_electronico"] == row["correo_electronico"] and
+                    current["credencial_autenticacion"] == row["credencial_autenticacion"],
+                    "La cuenta cambió. Vuelve a intentarlo.", 409)
+            if changing_email:
+                require(not tx.one("SELECT id_usuario FROM usuario WHERE correo_electronico=?", address),
+                        "Ya existe una cuenta con ese correo.", 409)
+            tx.execute("UPDATE usuario SET nombre=?,correo_electronico=? WHERE id_usuario=?", (name, address, user))
+        return {"id_usuario": user, "nombre": name, "correo_electronico": address}
+
+    def change_password(self, user, data):
+        throttle(self.db, f"confirmar-contraseña:{user}", 900, 5)
+        with self.db.transaction(write=False) as tx:
+            row = tx.one("SELECT nombre,correo_electronico,credencial_autenticacion FROM usuario WHERE id_usuario=?", user)
+        old = row["credencial_autenticacion"]
+        require(password_matches(data.get("actual"), old), "La contraseña actual es incorrecta.", 403)
+        password = checked_password(data.get("nueva"), row["nombre"], row["correo_electronico"])
+        require(not password_matches(password, old), "La contraseña nueva debe ser distinta.")
+        credential = new_password(password)
+        with self.db.transaction() as tx:
+            current = tx.one("SELECT nombre,correo_electronico,credencial_autenticacion FROM usuario WHERE id_usuario=? FOR UPDATE",
+                             user)
+            require(current == row, "La cuenta cambió. Vuelve a intentarlo.", 409)
+            tx.execute("UPDATE usuario SET credencial_autenticacion=? WHERE id_usuario=?", (credential, user))
+            tx.execute("UPDATE sesion_usuario SET fecha_revocacion=? WHERE id_usuario=? AND fecha_revocacion IS NULL",
+                       (now(), user))
+            return self.open_session(tx, user)
 
     def organizations(self, user):
         with self.db.transaction(write=False) as tx:
@@ -128,7 +162,7 @@ class Accounts:
 
     def change_member(self, user, org, target, data):
         role = data.get("rol")
-        require(role is None or role in ROLES, "Rol inválido.")
+        require("rol" in data and (role is None or role in ROLES), "Rol inválido.")
         with self.db.transaction() as tx:
             locked_org(tx, org)
             roles = ROLES if user == target and role is None else ("Administrador",)

@@ -11,7 +11,7 @@ from .accounts import locked_org, membership, role_in, throttle
 from .adapters import opaque_token, token_hash
 from .db import date_string
 from .domain import (ACTIVE, RuleError, active_signer, can_manage, clean, digest, email, event_record,
-                     get_rectangle, now, require, verify_chain)
+                     get_rectangle, now, require, valid_id, verify_chain)
 
 
 class Contracts:
@@ -159,7 +159,8 @@ class Contracts:
                 require(isinstance(key, str) and key in keys, "Asigna un firmante a cada campo de firma.")
                 participant, value = keys[key], None
             else:
-                participant, value = None, clean(field.get("valor_configurado"), 1000, "Valor del campo")
+                participant, value = None, clean(field.get("valor_configurado"), 1000, "Valor del campo",
+                                                multiline=kind == "Texto")
                 if kind == "Fecha":
                     try:
                         require(date.fromisoformat(value).isoformat() == value, "Fecha inválida.")
@@ -195,7 +196,7 @@ class Contracts:
                 require(key not in keys and kind in ("Interno", "Externo"), "Firmante inválido o repetido.")
                 member = person.get("id_usuario")
                 if kind == "Interno":
-                    require(type(member) is int and membership(tx, org, member), "El firmante interno debe pertenecer a la organización.")
+                    require(valid_id(member) and membership(tx, org, member), "El firmante interno debe pertenecer a la organización.")
                     account = tx.one("SELECT nombre,correo_electronico FROM usuario WHERE id_usuario=?", member)
                     name, address = account["nombre"], account["correo_electronico"]
                 else:
@@ -271,7 +272,7 @@ class Contracts:
 
     def reassign(self, org, contract_id, user, data, ip):
         new_owner = data.get("id_usuario")
-        require(type(new_owner) is int, "Selecciona un responsable.")
+        require(valid_id(new_owner), "Selecciona un responsable.")
         with self.db.transaction() as tx:
             locked_org(tx, org)
             role_in(tx, org, user, ("Administrador",))
@@ -339,22 +340,27 @@ class Contracts:
             + self.mailer.link("/externo", token))
 
     def resend(self, org, contract_id, user, data, ip):
+        destination, participant_id = data.get("destino"), data.get("id_participante")
+        require(destination in (None, "creador") and
+                ("id_participante" not in data or (destination is None and valid_id(participant_id))),
+                "Selecciona un destino válido para el reenvío.")
         throttle(self.db, f"reenvio:{user}:{contract_id}", 300, 6)
         with self.db.transaction() as tx:
             locked_org(tx, org)
             contract = self.row(tx, contract_id, org)
             _, manager, _, participants = self.authorize(tx, contract, user)
             require(manager, "Sin permisos para reenviar.", 403)
-            if data.get("destino") == "creador":
+            if destination == "creador":
                 state = contract["estado"]
                 require(state in self.CREATOR_NOTICE, "El aviso está disponible para contratos rechazados o completados.", 409)
                 self.event(tx, contract, "ReenvioAvisoCreador", ("Usuario", user), ip, estado=state)
                 return self.creator_notice(tx, contract, state)
             if contract["estado"] == "Completado":
-                person = next((p for p in participants if p["id_participante"] == data.get("id_participante")
+                person = next((p for p in participants if p["id_participante"] == participant_id
                                and p["tipo_participante"] == "Externo"), None)
                 require(person, "Selecciona un participante externo.", 404)
                 return self.new_external_invitation(tx, contract, person, True, ("Usuario", user), ip)
+            require(participant_id is None, "El reenvío del turno usa el firmante activo.")
             person = active_signer(contract, participants)
             require(person, "El contrato no tiene un turno activo.", 409)
             if person["tipo_participante"] == "Externo":
@@ -489,7 +495,7 @@ class Contracts:
             return contract, None, pending is None
 
     def reject(self, org, contract_id, user, guest_token, data, ip):
-        reason = clean(data.get("motivo", ""), 1000, "Motivo", required=False)
+        reason = clean(data.get("motivo", ""), 1000, "Motivo", required=False, multiline=True)
         require(data.get("confirmado") is True, "Confirma el rechazo.")
         with self.db.transaction() as tx:
             contract, person, _, actor = self.signer_context(tx, org, contract_id, user, guest_token)
@@ -583,17 +589,17 @@ class Contracts:
                 _, manager, _, _ = self.authorize(tx, contract, user)
                 actor = ("Usuario", user)
             if purpose == "Original":
-                require((page and (guest_token is None or contract["estado"] in ACTIVE)) or (manager and not page),
+                require((page is not None and (guest_token is None or contract["estado"] in ACTIVE)) or (manager and page is None),
                         "Vista de documento no disponible.", 403)
             else:
-                require(not page and contract["estado"] == "Completado", "Documento todavía no disponible.", 404)
+                require(page is None and contract["estado"] == "Completado", "Documento todavía no disponible.", 404)
             item = self.documents(tx, contract).get(purpose)
             require(item, "Documento inexistente.", 404)
             blob = self.checked_file(item)
-            if not page:
+            if page is None:
                 self.event(tx, contract, "Descarga", actor, ip, finalidad=purpose,
                            documento_sha256=item["hash_sha256"].hex())
-        if page:
+        if page is not None:
             return self.pdf.preview(blob, page)
         return blob
 
@@ -608,7 +614,7 @@ class Contracts:
                     "Inicio", "Rechazo", "Cancelacion", "Finalizacion"))]
                 return {"eventos": [self.public_event(e) for e in visible], "completa": False}
             anchor = None
-            if anchor_seq or anchor_hash:
+            if anchor_seq is not None or anchor_hash is not None:
                 require(anchor_seq and anchor_seq > 0 and anchor_hash and re.fullmatch("[a-fA-F0-9]{64}", anchor_hash),
                         "Captura una secuencia positiva y un hash SHA-256 de 64 caracteres.")
                 anchor = (anchor_seq, anchor_hash.lower())

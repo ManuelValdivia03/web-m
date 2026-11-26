@@ -9,6 +9,7 @@ import re
 ACTIVE = ("PendienteFirma", "EnProceso")
 ROLES = ("Administrador", "GestorContratos", "Miembro")
 ZERO = bytes(32)
+MAX_ID = 2**63 - 1
 
 
 class RuleError(Exception):
@@ -30,13 +31,17 @@ def digest(value):
     return hashlib.sha256(value).digest()
 
 
-def clean(value, length, label, required=True):
-    require(isinstance(value, str), f"{label}: valor inválido.")
+def clean(value, length, label, required=True, multiline=False):
+    require(isinstance(value, str) and
+            all(c.isprintable() or (multiline and c in "\r\n\t") for c in value), f"{label}: valor inválido.")
     value = value.strip()
-    require((value or not required) and len(value) <= length
-            and all(c.isprintable() or c in "\r\n\t" for c in value),
+    require((value or not required) and len(value) <= length,
             f"{label}: captura un valor válido de hasta {length} caracteres.")
     return value
+
+
+def valid_id(value):
+    return type(value) is int and 1 <= value <= MAX_ID
 
 
 def email(value):
