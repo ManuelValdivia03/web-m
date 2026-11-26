@@ -76,7 +76,9 @@ export async function renderContract(target, config) {
     work.innerHTML = '<div class="detail-layout"><section class="card" id="pdf"></section><div id="flow"></div></div>';
     pdfView = viewer(work.querySelector('#pdf'), detail, base, editing, dirty);
   } else {
-    work.innerHTML = '<div id="flow"></div>';
+    const originalUnavailable = !external && c.estado === 'Completado';
+    work.innerHTML = (originalUnavailable ? '<p class="notice" role="status">La vista previa del PDF original no está disponible.</p>' : '') +
+      '<div id="flow"></div>';
   }
   const flow = work.querySelector('#flow');
   let members = [];

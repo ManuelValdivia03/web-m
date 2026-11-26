@@ -222,6 +222,16 @@ class Workflow(unittest.TestCase):
         with self.assertRaises(Exception):
             with self.db.transaction() as tx:
                 tx.execute("UPDATE evento_auditoria SET tipo_evento='alterado' WHERE id_contrato=?", (cid,))
+        with self.db.transaction(write=False) as tx:
+            original = tx.one("SELECT referencia_archivo FROM documento_pdf WHERE id_contrato=? AND finalidad='Original'", cid)
+        (self.path / "files" / original["referencia_archivo"]).unlink()
+        for authorized in (self.admin, member):
+            completed = self.success(authorized.get(path))
+            self.assertEqual(completed["contrato"]["estado"], "Completado")
+            self.assertEqual(completed["paginas"], [])
+            self.assertEqual(set(completed["documentos"]), {"Final", "AuditTrail"})
+            self.assertEqual(authorized.get(path + "/documento/Final").content, signed.content)
+        self.assertFalse(self.success(self.admin.get(path + "/auditoria"))["archivos"]["Original"])
         self.success(member.post("/api/cuenta/salir"))
         self.assertEqual(member.get(path).status_code, 401)
 

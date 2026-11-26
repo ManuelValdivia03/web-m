@@ -113,8 +113,15 @@ class Contracts:
     def detail_data(self, tx, contract, participants, participant, manager=False, role=None, external=False):
         documents = self.documents(tx, contract)
         completed = contract["estado"] == "Completado"
-        original = documents["Original"]
-        pages = [] if external and completed else self.pdf.dimensions(self.checked_file(original))
+        pages = []
+        if not (external and completed):
+            try:
+                original = documents.get("Original")
+                require(original, "El PDF original no está disponible.", 409)
+                pages = self.pdf.dimensions(self.checked_file(original))
+            except RuleError:
+                if not completed:
+                    raise
         active = active_signer(contract, participants)
         own = participant["id_participante"] if participant else None
         shown = [p for p in participants if not external or p["id_participante"] == own]

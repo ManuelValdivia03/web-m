@@ -46,7 +46,7 @@ function openContract(org, id) {
   contract = {org, id};
   view = 'contratos';
   history.pushState(null, '', '/contratos/' + org + '/' + id);
-  showWorkspace().catch(error => toast(error.message, true));
+  return operation(showWorkspace);
 }
 function goto(next) {
   contract = null;
@@ -114,6 +114,7 @@ function shell() {
   return document.querySelector('#workspace');
 }
 function dashboard(target, contracts) {
+  const org = selectedOrg;
   const filters = [
     ['', 'Todos', contracts.length],
     ['en-firma', 'En firma', contracts.filter(c => activeStates.has(c.estado)).length],
@@ -150,9 +151,17 @@ function dashboard(target, contracts) {
       return;
     }
     list.innerHTML = '<div class="table-wrap"><table><thead><tr><th>Contrato</th><th>Estado</th><th>Creado</th><th>ID</th></tr></thead><tbody>' +
-      subset.map(c => '<tr><td><button class="link-button" data-contract="' + c.id_contrato + '">' + esc(c.titulo) +
-        '</button></td><td>' + status(c.estado) + '</td><td>' + date(c.fecha_creacion) + '</td><td>#' + c.id_contrato + '</td></tr>').join('') + '</tbody></table></div>';
-    list.querySelectorAll('[data-contract]').forEach(button => { button.onclick = () => openContract(selectedOrg, Number(button.dataset.contract)); });
+      subset.map(c => '<tr data-contract="' + c.id_contrato + '"><td><a class="link-button" href="/contratos/' +
+        org + '/' + c.id_contrato + '">' + esc(c.titulo) + '</a></td><td>' + status(c.estado) +
+        '</td><td>' + date(c.fecha_creacion) + '</td><td>#' + c.id_contrato + '</td></tr>').join('') + '</tbody></table></div>';
+    list.querySelectorAll('[data-contract]').forEach(row => {
+      row.onclick = event => {
+        if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+            event.shiftKey || event.altKey || window.getSelection()?.toString()) return;
+        event.preventDefault();
+        openContract(org, Number(row.dataset.contract));
+      };
+    });
   }
   target.querySelector('#search').oninput = filter;
   const stateFilter = target.querySelector('#state-filter');

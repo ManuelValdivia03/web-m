@@ -157,7 +157,8 @@ tbody tr:hover { background: #f4f6ed; }
 th { font-size: .82rem; color: var(--sub); background: #f0f2e9; font-weight: 650; }
 td:first-child, th:first-child { padding-left: 1.16rem; }
 td:last-child, th:last-child { padding-right: 1.16rem; }
-.link-button { background: transparent; color: var(--accent-dark); white-space: normal; text-align: left; padding: 0; min-height: 28px; }
+.ledger tr[data-contract] { cursor: pointer; }
+.link-button { display: inline-flex; align-items: center; background: transparent; color: var(--accent-dark); font-weight: 650; white-space: normal; text-align: left; padding: 0; min-height: 28px; }
 .link-button:hover { color: var(--accent); background: none; text-decoration: underline; text-underline-offset: .18em; }
 .status {
   display: inline-flex; gap: .35rem; align-items: center; font-size: .8rem; font-weight: 650;
