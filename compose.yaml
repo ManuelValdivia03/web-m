@@ -10,6 +10,7 @@ services:
       - mysql:/var/lib/mysql
       - ./mysql/init.sh:/docker-entrypoint-initdb.d/10-webm.sh:ro
       - ./webm/schema.sql:/schema/webm.sql:ro
+      - ./mysql/cuenta-otp.sh:/schema/cuenta-otp.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -uwebm webm -Nse 'SELECT COUNT(*) FROM organizacion'"]
       interval: 5s

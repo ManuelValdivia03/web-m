@@ -26,6 +26,8 @@ Requisitos de la máquina anfitriona: Docker con Compose, OpenSSL y `setfacl` (p
 
 ```sh
 ./configurar-local.sh
+docker compose up -d --wait db
+docker compose exec -T db sh /schema/cuenta-otp.sh
 docker compose up --build -d
 docker compose ps
 ```
@@ -66,7 +68,7 @@ Vuelve a ejecutar el script de arranque y emite una invitación nueva. El remite
 
 ## Recorrido de prueba
 
-1. Registra una cuenta y crea una organización. Tu cuenta recibe el rol Administrador.
+1. Registra una cuenta, abre el correo en Mailpit e introduce el código en **Verifica tu cuenta**. Después crea una organización. Tu cuenta recibe el rol Administrador.
 2. En **Integrantes**, invita a otra cuenta. Abre el enlace en Mailpit y elige **Iniciar sesión con el correo invitado** o **Crear cuenta con el correo invitado**. Luego pulsa **Aceptar invitación**. Puedes usar perfiles de navegador separados para conservar abierta la sesión del administrador mientras pruebas otra cuenta.
 3. Crea un contrato y carga un PDF. En el borrador agrega firmantes internos o externos. Ordena la lista con los controles de cada firmante y arrastra campos sobre la página. También puedes agregarlos con los botones y ajustar su posición en puntos PDF. Cada firmante requiere al menos un campo de firma.
 4. Guarda e inicia el flujo. En el acceso externo, abre la invitación del turno y solicita el código de seis dígitos. Revisa el PDF, dibuja la firma y confirma. Si rechazas, un responsable podrá crear un borrador sucesor. Si falla el cierre después de la última firma, el responsable verá **Generar documentos finales**.
@@ -97,7 +99,7 @@ Monta en modo de solo lectura las llaves, el certificado y la clave HMAC. La cue
 
 Al registrar una cuenta o cambiar su contraseña, Quorum acepta de 15 a 128 caracteres después de normalizar Unicode en NFC. Admite frases con espacios y aplica una lista de bloqueo local para valores comunes, variantes de Quorum y coincidencias con los datos de la cuenta. La lista incluye las entradas de al menos 15 caracteres del listado de Django y conserva su licencia en `webm/common-passwords.LICENSE`. Las credenciales se almacenan con scrypt y sal individual.
 
-Las cuentas existentes pueden usar su contraseña anterior para entrar y actualizarla desde **Mi perfil → Cambiar contraseña**. El cambio requiere la contraseña actual, revoca las sesiones anteriores y emite una nueva para el navegador que solicitó el cambio. La política sigue las recomendaciones de longitud y verificación de [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
+Las cuentas existentes pueden usar su contraseña anterior para entrar y actualizarla desde **Mi perfil → Cambiar contraseña**. Escribe la contraseña actual y la nueva, solicita el código por correo y confírmalo en Quorum. El cambio revoca las sesiones anteriores y mantiene abierta la del navegador que lo confirmó. Los códigos de registro y cambio de contraseña son de un solo uso, con una caducidad predeterminada de 10 minutos y un máximo de cinco intentos. La política sigue las recomendaciones de longitud y verificación de [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
 
 ### Respaldo y restauración
 

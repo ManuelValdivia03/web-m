@@ -39,6 +39,15 @@ try {
         throw 'Docker Compose no pudo validar la configuracion. Revisa el mensaje anterior.'
     }
 
+    & docker @composeArgs up --wait --wait-timeout 180 db
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Docker Compose no pudo iniciar MySQL. Revisa los registros de db.'
+    }
+    & docker @composeArgs exec -T db sh /schema/cuenta-otp.sh
+    if ($LASTEXITCODE -ne 0) {
+        throw 'No se pudo preparar la verificacion por correo en MySQL.'
+    }
+
     & docker @composeArgs up --build --wait --wait-timeout 180
     if ($LASTEXITCODE -ne 0) {
         & docker @composeArgs ps -a

@@ -18,6 +18,24 @@ const navItems = [
 
 const passwordGuidance = () => 'Usa de ' + passwordMin + ' a ' + passwordMax + ' caracteres. Puedes usar una frase con espacios.';
 
+const codeInput = '<label>Código de verificación<input name="codigo" required inputmode="numeric" ' +
+  'pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>';
+
+function verifyRegistration(address, challenge, invitation) {
+  authLayout('Verifica tu cuenta', 'Enviamos un código de seis dígitos a ' + address + '.',
+    '<form class="stack">' + codeInput + '<p class="error" role="alert"></p>' +
+    '<button class="primary" type="submit">Verificar y crear cuenta</button></form>' +
+    '<div class="row space small">' + mailLink() +
+    '<button class="text-button" id="back-to-register">Volver al registro</button></div>');
+  document.querySelector('#back-to-register').onclick = () => loginScreen(true, invitation);
+  const form = app.querySelector('form');
+  form.elements.codigo.focus();
+  formHandler(form, async data => {
+    await api('/cuenta/registro/verificar', {method:'POST', data:{desafio:challenge, codigo:data.get('codigo')}});
+    await init();
+  });
+}
+
 function loginScreen(register = false, invitation = null) {
   const invitedEmail = invitation ? ' value="' + esc(invitation.correo) + '" readonly' : '';
   authLayout(register ? 'Crear cuenta' : 'Iniciar sesión',
@@ -31,12 +49,14 @@ function loginScreen(register = false, invitation = null) {
       '<span id="registration-password-help" class="muted micro">' + passwordGuidance() + '</span>' :
       'autocomplete="current-password"></label>') +
     '<p class="error" role="alert"></p><button class="primary" type="submit">' +
-    (register ? 'Crear cuenta' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
+    (register ? 'Enviar código' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
     '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en Quorum?') +
     '</span><button class="text-button" id="toggle-auth">' + (register ? 'Inicia sesión' : 'Crear cuenta') + '</button></div>');
   document.querySelector('#toggle-auth').onclick = () => loginScreen(!register, invitation);
   formHandler(app.querySelector('form'), async data => {
-    await api('/cuenta/' + (register ? 'registro' : 'sesion'), {method:'POST', data:Object.fromEntries(data)});
+    const result = await api('/cuenta/' + (register ? 'registro' : 'sesion'),
+      {method:'POST', data:Object.fromEntries(data)});
+    if (register) return verifyRegistration(result.correo, result.desafio, invitation);
     await init();
   });
 }
@@ -232,7 +252,7 @@ function profile(target) {
     '<label>Nueva contraseña<input type="password" name="nueva" required autocomplete="new-password" aria-describedby="new-password-help"></label>' +
     '<span id="new-password-help" class="muted micro">' + passwordGuidance() + '</span>' +
     '<label>Confirma la nueva contraseña<input type="password" name="confirmacion" required autocomplete="new-password"></label>' +
-    '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Cambiar contraseña</button></div></form></section>';
+    '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Enviar código</button></div></form></section>';
   if (orgData()?.rol === 'Miembro') {
     target.insertAdjacentHTML('beforeend', '<section class="card row space" style="max-width:580px"><div><h2>Organización activa</h2>' +
       '<p class="muted small">' + esc(orgData().nombre) + '</p></div><button class="danger" id="leave-org">Abandonar organización</button></section>');
@@ -254,9 +274,14 @@ function profile(target) {
     const actual = form.get('actual');
     const nueva = form.get('nueva').normalize('NFC');
     if (nueva !== form.get('confirmacion').normalize('NFC')) throw new Error('Las contraseñas nuevas no coinciden.');
-    await api('/cuenta/contrasena', {method:'PUT', data:{actual,nueva}});
+    const result = await api('/cuenta/contrasena/codigo', {method:'POST', data:{actual,nueva}});
     changePassword.reset();
-    toast('Contraseña actualizada. Se cerraron tus otras sesiones.');
+    modal('Verifica el cambio de contraseña',
+      '<p>Enviamos un código de seis dígitos a ' + esc(result.correo) + '.</p>' + mailLink() + codeInput +
+      '<button class="primary" type="submit">Confirmar cambio</button>', async data => {
+        await api('/cuenta/contrasena', {method:'PUT', data:{desafio:result.desafio, codigo:data.get('codigo')}});
+        toast('Contraseña actualizada. Se cerraron tus otras sesiones.');
+      });
   });
 }
 

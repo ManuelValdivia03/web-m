@@ -1,5 +1,6 @@
 """Verificación funcional en un esquema descartable."""
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from smtplib import SMTPDataError
 from tempfile import TemporaryDirectory
@@ -15,10 +16,11 @@ from uuid import uuid4
 import fitz
 from fastapi.testclient import TestClient
 
-from webm.adapters import Vault, password_key
+from webm.adapters import Vault, password_key, token_hash
 from webm.app import create_app
 from webm.db import Database
 from webm.documents import Documents
+from webm.domain import now
 from webm.pdf import PdfSigner
 
 
@@ -91,10 +93,13 @@ class Workflow(unittest.TestCase):
     def new_user(self, name, client=None):
         client = client or self.client()
         address = name.lower() + self.suffix + "@example.test"
-        result = client.post("/api/cuenta/registro", json={
-            "nombre": name, "correo": address, "contrasena": PASSWORD})
-        self.success(result)
+        self.register_user(client, {"nombre": name, "correo": address, "contrasena": PASSWORD})
         return client, address, self.success(client.get("/api/cuenta"))["id_usuario"]
+
+    def register_user(self, client, payload):
+        result = self.success(client.post("/api/cuenta/registro", json=payload))
+        self.success(client.post("/api/cuenta/registro/verificar", json={
+            "desafio": result["desafio"], "codigo": self.mail.latest_otp(payload["correo"])}))
 
     def upload(self, org):
         return self.success(self.admin.post(f"{ROUTES}/{org}/contratos", content=self.pdf, headers={
@@ -153,7 +158,7 @@ class Workflow(unittest.TestCase):
                 self.assertEqual(failed.status_code, 422, failed.text)
 
         passphrase = "café sobre mesa de madera"
-        self.success(self.admin.post(register, json=user | {"contrasena": passphrase}))
+        self.register_user(self.admin, user | {"contrasena": passphrase})
         uid = self.success(self.admin.get("/api/cuenta"))["id_usuario"]
         session = self.client()
         self.success(session.post(login, json={"correo": address, "contrasena": passphrase.replace("é", "e\u0301")}))
@@ -164,10 +169,19 @@ class Workflow(unittest.TestCase):
             tx.execute("UPDATE usuario SET credencial_autenticacion=? WHERE id_usuario=?", (saved, uid))
         self.success(session.post(login, json={"correo": address, "contrasena": legacy}))
         replacement = "estrellas " + "🌟" * 118
-        self.assertEqual(self.admin.put(change, json={"actual": "equivocada", "nueva": replacement}).status_code, 403)
-        self.assertEqual(self.admin.put(change, json={"actual": legacy, "nueva": "passwordpassword"}).status_code, 422)
+        request_code = change + "/codigo"
+        self.assertEqual(self.admin.post(request_code, json={"actual": "equivocada", "nueva": replacement}).status_code, 403)
+        self.assertEqual(self.admin.post(request_code, json={"actual": legacy, "nueva": "passwordpassword"}).status_code, 422)
         old_cookie = self.admin.cookies.get("webm_sesion")
-        self.success(self.admin.put(change, json={"actual": legacy, "nueva": replacement}))
+        result = self.success(self.admin.post(request_code, json={"actual": legacy, "nueva": replacement}))
+        otp = self.mail.latest_otp(address)
+        confirmation = {"desafio": result["desafio"], "codigo": otp}
+        self.assertEqual(session.put(change, json=confirmation).status_code, 409)
+        self.assertEqual(self.admin.put(change, json=confirmation | {
+            "codigo": "999999" if otp != "999999" else "000000"}).status_code, 401)
+        self.success(session.post(login, json={"correo": address, "contrasena": legacy}))
+        self.success(self.admin.put(change, json=confirmation))
+        self.assertEqual(self.admin.put(change, json=confirmation).status_code, 409)
         self.assertNotEqual(self.admin.cookies.get("webm_sesion"), old_cookie)
         self.assertEqual(self.success(self.admin.get("/api/cuenta"))["id_usuario"], uid)
         self.assertEqual(session.get("/api/cuenta").status_code, 401)
@@ -176,7 +190,31 @@ class Workflow(unittest.TestCase):
         profile = {"nombre": user["nombre"], "correo": f"nuevo{self.suffix}@example.test"}
         for _ in range(2):
             self.assertEqual(self.admin.put("/api/cuenta", json=profile | {"contrasena": legacy}).status_code, 403)
-        self.assertEqual(self.admin.put(change, json={"actual": replacement, "nueva": passphrase}).status_code, 429)
+        self.assertEqual(self.admin.post(request_code, json={"actual": replacement, "nueva": passphrase}).status_code, 429)
+
+    def test_registration_code_required_expires_and_cannot_be_reused(self):
+        address = f"registro{self.suffix}@example.test"
+        register = "/api/cuenta/registro"
+        verify = register + "/verificar"
+        account = {"nombre": "Registro académico", "correo": address, "contrasena": PASSWORD}
+        with patch.object(self.mail, "send", side_effect=SMTPDataError(450, b"Temporary failure")):
+            self.assertEqual(self.admin.post(register, json=account).status_code, 503)
+        pending = self.success(self.admin.post(register, json=account))
+        code = self.mail.latest_otp(address)
+        confirmation = {"desafio": pending["desafio"], "codigo": code}
+        self.assertEqual(self.admin.get("/api/cuenta").status_code, 401)
+        self.assertEqual(self.admin.post("/api/cuenta/sesion", json=account).status_code, 401)
+        wrong_code = "999999" if code != "999999" else "000000"
+        self.assertEqual(self.admin.post(verify, json=confirmation | {"codigo": wrong_code}).status_code, 401)
+        with self.db.transaction() as tx:
+            tx.execute("UPDATE desafio_cuenta SET fecha_expiracion=? WHERE hash_desafio=?",
+                       (now() - timedelta(seconds=1), token_hash(pending["desafio"])))
+        self.assertEqual(self.admin.post(verify, json=confirmation).status_code, 409)
+        pending = self.success(self.admin.post(register, json=account))
+        confirmation = {"desafio": pending["desafio"], "codigo": self.mail.latest_otp(address)}
+        self.success(self.admin.post(verify, json=confirmation))
+        self.assertEqual(self.success(self.admin.get("/api/cuenta"))["correo_electronico"], address)
+        self.assertEqual(self.admin.post(verify, json=confirmation).status_code, 409)
 
     def test_input_validation(self):
         _, _, uid = self.new_user("Entradas", self.admin)

@@ -1,10 +1,13 @@
 """Casos de uso de cuentas, sesiones y organizaciones."""
 from datetime import timedelta
 from time import time
+import hmac
 import os
+import re
+import secrets
 
 from .adapters import new_password, opaque_token, password_matches, token_hash
-from .domain import ROLES, clean, digest, email, now, require
+from .domain import ROLES, canonical_json, clean, digest, email, now, require
 from .passwords import checked_password
 
 
@@ -40,19 +43,80 @@ def role_in(tx, org, user, roles=ROLES):
 
 
 class Accounts:
-    def __init__(self, db, mailer):
+    def __init__(self, db, mailer, otp_key):
         self.db, self.mailer = db, mailer
+        self.otp_key = otp_key
+        self.otp_minutes = int(os.getenv("WEBM_OTP_MIN", "10"))
+        self.otp_attempts = int(os.getenv("WEBM_OTP_ATTEMPTS", "5"))
         self.idle = timedelta(minutes=int(os.getenv("WEBM_SESSION_IDLE_MIN", "30")))
+
+    def otp_verifier(self, challenge, code):
+        return hmac.digest(self.otp_key, b"WEBM-CUENTA-OTP:" + challenge + code.encode("ascii"), "sha256")
+
+    def issue_code(self, tx, purpose, address, credential, name=None, binding=None):
+        token, code = opaque_token(), f"{secrets.randbelow(1_000_000):06d}"
+        challenge = token_hash(token)
+        instant = now()
+        tx.execute("DELETE FROM desafio_cuenta WHERE fecha_expiracion<=?", (instant,))
+        tx.add("desafio_cuenta", hash_desafio=challenge, proposito=purpose, correo=address,
+               nombre=name, credencial_nueva=credential, vinculacion=binding,
+               verificador=self.otp_verifier(challenge, code),
+               fecha_expiracion=instant + timedelta(minutes=self.otp_minutes))
+        subject = "Código para verificar tu cuenta" if purpose == "Registro" else "Código para cambiar tu contraseña"
+        return token, (address, subject, f"Tu código es {code}. Caduca en {self.otp_minutes} minutos.")
 
     def register(self, data, ip):
         throttle(self.db, f"registro:{ip}", 900, 8)
         name, address = clean(data.get("nombre"), 150, "Nombre"), email(data.get("correo"))
-        credential = new_password(checked_password(data.get("contrasena"), name, address))
+        password = checked_password(data.get("contrasena"), name, address)
+        throttle(self.db, f"registro-correo:{address}", 600, 3)
+        credential = new_password(password)
         with self.db.transaction() as tx:
             require(not tx.one("SELECT id_usuario FROM usuario WHERE correo_electronico=?", address),
                     "Ya existe una cuenta con ese correo.", 409)
-            user = tx.add("usuario", nombre=name, correo_electronico=address, credencial_autenticacion=credential)
-            return self.open_session(tx, user)
+            return self.issue_code(tx, "Registro", address, credential, name=name)
+
+    @staticmethod
+    def password_binding(user, session, row):
+        return digest(canonical_json([user, session, row["correo_electronico"],
+                                      row["credencial_autenticacion"]]).encode("utf-8"))
+
+    def verify_code(self, data, ip, user=None, session=None):
+        challenge = token_hash(data.get("desafio"))
+        code = data.get("codigo")
+        require(isinstance(code, str) and re.fullmatch(r"[0-9]{6}", code), "Captura los seis dígitos del código.")
+        throttle(self.db, f"verificar-cuenta:{ip}", 600, 40)
+        purpose = "Registro" if user is None else "Contrasena"
+        session_token = None
+        with self.db.transaction() as tx:
+            pending = tx.one("""SELECT * FROM desafio_cuenta WHERE hash_desafio=? AND proposito=?
+                               AND fecha_expiracion>? FOR UPDATE""", challenge, purpose, now())
+            require(pending and pending["intentos_fallidos"] < self.otp_attempts,
+                    "Código vencido o agotado. Solicita uno nuevo.", 409)
+            if user is not None:
+                row = tx.one("""SELECT correo_electronico,credencial_autenticacion FROM usuario
+                    WHERE id_usuario=? FOR UPDATE""", user)
+                require(row and pending["vinculacion"] == self.password_binding(user, session, row) and
+                        tx.one("""SELECT id_sesion FROM sesion_usuario WHERE hash_token_sesion=?
+                            AND id_usuario=? AND fecha_revocacion IS NULL AND fecha_expiracion>?
+                            AND fecha_ultima_actividad>=?""", token_hash(session), user, now(), now()-self.idle),
+                        "La cuenta o sesión cambió. Solicita otro código.", 409)
+            if hmac.compare_digest(pending["verificador"], self.otp_verifier(challenge, code)):
+                if user is None:
+                    user = tx.add("usuario", nombre=pending["nombre"], correo_electronico=pending["correo"],
+                                  credencial_autenticacion=pending["credencial_nueva"])
+                else:
+                    tx.execute("UPDATE usuario SET credencial_autenticacion=? WHERE id_usuario=?",
+                               (pending["credencial_nueva"], user))
+                    tx.execute("UPDATE sesion_usuario SET fecha_revocacion=? WHERE id_usuario=? AND fecha_revocacion IS NULL",
+                               (now(), user))
+                tx.execute("DELETE FROM desafio_cuenta WHERE hash_desafio=?", (challenge,))
+                session_token = self.open_session(tx, user)
+            else:
+                tx.execute("UPDATE desafio_cuenta SET intentos_fallidos=intentos_fallidos+1 WHERE hash_desafio=?",
+                           (challenge,))
+        require(session_token, "El código es incorrecto.", 401)
+        return session_token
 
     def login(self, data, ip):
         address = email(data.get("correo"))
@@ -120,7 +184,7 @@ class Accounts:
             tx.execute("UPDATE usuario SET nombre=?,correo_electronico=? WHERE id_usuario=?", (name, address, user))
         return {"id_usuario": user, "nombre": name, "correo_electronico": address}
 
-    def change_password(self, user, data):
+    def change_password(self, user, session, data):
         throttle(self.db, f"confirmar-contraseña:{user}", 900, 5)
         with self.db.transaction(write=False) as tx:
             row = tx.one("SELECT nombre,correo_electronico,credencial_autenticacion FROM usuario WHERE id_usuario=?", user)
@@ -130,13 +194,11 @@ class Accounts:
         require(not password_matches(password, old), "La contraseña nueva debe ser distinta.")
         credential = new_password(password)
         with self.db.transaction() as tx:
-            current = tx.one("SELECT nombre,correo_electronico,credencial_autenticacion FROM usuario WHERE id_usuario=? FOR UPDATE",
+            current = tx.one("SELECT nombre,correo_electronico,credencial_autenticacion FROM usuario WHERE id_usuario=?",
                              user)
             require(current == row, "La cuenta cambió. Vuelve a intentarlo.", 409)
-            tx.execute("UPDATE usuario SET credencial_autenticacion=? WHERE id_usuario=?", (credential, user))
-            tx.execute("UPDATE sesion_usuario SET fecha_revocacion=? WHERE id_usuario=? AND fecha_revocacion IS NULL",
-                       (now(), user))
-            return self.open_session(tx, user)
+            return self.issue_code(tx, "Contrasena", row["correo_electronico"], credential,
+                                   binding=self.password_binding(user, session, row))
 
     def organizations(self, user):
         with self.db.transaction(write=False) as tx:

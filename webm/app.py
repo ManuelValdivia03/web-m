@@ -44,7 +44,7 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     require(len(otp_key) >= 32, "Configura una clave OTP de al menos 32 bytes.")
     pdf = pdf or Documents(PdfSigner(os.environ["WEBM_CERT_KEY"], os.environ["WEBM_CERT"],
                                     (os.getenv("WEBM_CERT_PASSWORD") or "").encode() or None))
-    accounts, contracts = Accounts(db, mailer), Contracts(db, vault, pdf, mailer, otp_key)
+    accounts, contracts = Accounts(db, mailer, otp_key), Contracts(db, vault, pdf, mailer, otp_key)
 
     @asynccontextmanager
     async def lifespan(_):
@@ -54,6 +54,7 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
             def verify_database():
                 with db.transaction(write=False) as tx:
                     tx.one("SELECT id_usuario FROM usuario LIMIT 1")
+                    tx.one("SELECT hash_desafio FROM desafio_cuenta LIMIT 1")
             await run_in_threadpool(verify_database)
         try:
             yield
@@ -194,9 +195,18 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
         return Response(blob, media_type="application/pdf",
                         headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
+    def send_account_code(result):
+        challenge, message = result
+        require(send_notification(message), "No se pudo enviar el código. Vuelve a intentarlo.", 503)
+        return {"desafio": challenge, "correo": message[0]}
+
     @app.post("/api/cuenta/registro")
-    def register(request: Request, response: Response, data: dict):
-        cookie(response, "webm_sesion", accounts.register(data, ip(request)), 43200)
+    def register(request: Request, data: dict):
+        return send_account_code(accounts.register(data, ip(request)))
+
+    @app.post("/api/cuenta/registro/verificar")
+    def verify_registration(request: Request, response: Response, data: dict):
+        cookie(response, "webm_sesion", accounts.verify_code(data, ip(request)), 43200)
         return {"ok": True}
 
     @app.post("/api/cuenta/sesion")
@@ -219,9 +229,16 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     def save_profile(request: Request, data: dict):
         return accounts.profile(identity(request), data)
 
+    @app.post("/api/cuenta/contrasena/codigo")
+    def request_password_code(request: Request, data: dict):
+        user = identity(request)
+        return send_account_code(accounts.change_password(user, request.cookies["webm_sesion"], data))
+
     @app.put("/api/cuenta/contrasena")
     def change_password(request: Request, response: Response, data: dict):
-        cookie(response, "webm_sesion", accounts.change_password(identity(request), data), 43200)
+        user = identity(request)
+        token = accounts.verify_code(data, ip(request), user, request.cookies["webm_sesion"])
+        cookie(response, "webm_sesion", token, 43200)
         return {"ok": True}
 
     @app.get("/api/organizaciones")

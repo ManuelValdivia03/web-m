@@ -1,3 +1,16 @@
+CREATE TABLE IF NOT EXISTS desafio_cuenta (
+ hash_desafio BINARY(32) NOT NULL PRIMARY KEY,
+ proposito VARCHAR(12) @EXACT@ NOT NULL CHECK(proposito IN ('Registro','Contrasena')),
+ correo VARCHAR(254) @EXACT@ NOT NULL,
+ nombre VARCHAR(150),
+ credencial_nueva VARCHAR(255) NOT NULL,
+ vinculacion BINARY(32),
+ verificador BINARY(32) NOT NULL,
+ fecha_expiracion DATETIME(6) NOT NULL,
+ intentos_fallidos INT NOT NULL DEFAULT 0,
+ CHECK((proposito='Registro' AND nombre IS NOT NULL AND vinculacion IS NULL)
+    OR (proposito='Contrasena' AND nombre IS NULL AND vinculacion IS NOT NULL))
+) @ENGINE@;
 CREATE TABLE IF NOT EXISTS usuario (
  id_usuario @PK@,
  nombre VARCHAR(150) NOT NULL,
