@@ -11,6 +11,14 @@ CREATE TABLE IF NOT EXISTS desafio_cuenta (
  CHECK((proposito='Registro' AND nombre IS NOT NULL AND vinculacion IS NULL)
     OR (proposito='Contrasena' AND nombre IS NULL AND vinculacion IS NOT NULL))
 ) @ENGINE@;
+CREATE TABLE IF NOT EXISTS desafio_recuperacion (
+ hash_desafio BINARY(32) NOT NULL PRIMARY KEY,
+ correo VARCHAR(254) @EXACT@ NOT NULL,
+ vinculacion BINARY(32) NOT NULL,
+ verificador BINARY(32) NOT NULL,
+ fecha_expiracion DATETIME(6) NOT NULL,
+ intentos_fallidos INT NOT NULL DEFAULT 0
+) @ENGINE@;
 CREATE TABLE IF NOT EXISTS usuario (
  id_usuario @PK@,
  nombre VARCHAR(150) NOT NULL,

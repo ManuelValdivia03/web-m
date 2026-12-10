@@ -101,6 +101,10 @@ Al registrar una cuenta o cambiar su contraseña, Quorum acepta de 15 a 128 cara
 
 Las cuentas existentes pueden usar su contraseña anterior para entrar y actualizarla desde **Mi perfil → Cambiar contraseña**. Escribe la contraseña actual y la nueva, solicita el código por correo y confírmalo en Quorum. El cambio revoca las sesiones anteriores y mantiene abierta la del navegador que lo confirmó. Los códigos de registro y cambio de contraseña son de un solo uso, con una caducidad predeterminada de 10 minutos y un máximo de cinco intentos. La política sigue las recomendaciones de longitud y verificación de [NIST SP 800-63B-4](https://pages.nist.gov/800-63-4/sp800-63b.html#passwordver).
 
+### Recuperar una contraseña
+
+En la pantalla de inicio de sesión, elige **¿Olvidaste tu contraseña?** e introduce tu correo. Si tienes una cuenta con ese correo, recibirás un código de seis dígitos. En el entorno local se recibe en Mailpit. Introduce el código y confirma la nueva contraseña. Quorum revoca las sesiones anteriores y te devuelve al inicio de sesión.
+
 ### Respaldo y restauración
 
 El script de respaldo requiere Python 3.11 o posterior en el equipo y se ejecuta desde la raíz del repositorio. Consulta el nombre de tu proyecto con `docker compose ls` y sustituye `web-m` si aparece otro nombre. En Windows usa ambos archivos Compose y agrega `--windows` al script. En Linux omite `-f compose.windows.yaml` y `--windows`.

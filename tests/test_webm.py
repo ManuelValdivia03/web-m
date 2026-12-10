@@ -216,6 +216,38 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.success(self.admin.get("/api/cuenta"))["correo_electronico"], address)
         self.assertEqual(self.admin.post(verify, json=confirmation).status_code, 409)
 
+    def test_recover_password_from_login(self):
+        active, address, uid = self.new_user("Recuperar", self.admin)
+        anonymous = self.client()
+        request = "/api/cuenta/recuperacion"
+        verify = request + "/verificar"
+        login = "/api/cuenta/sesion"
+        replacement = "Una contraseña recuperada"
+
+        message_count = len(self.mail.messages)
+        missing = self.success(anonymous.post(request, json={"correo": f"ausente{self.suffix}@example.test"}))
+        self.assertEqual(len(self.mail.messages), message_count)
+        first = self.success(anonymous.post(request, json={"correo": address}))
+        first_code = self.mail.latest_otp(address)
+        self.assertEqual(first.keys(), missing.keys())
+        second = self.success(anonymous.post(request, json={"correo": address}))
+        code = self.mail.latest_otp(address)
+        confirmation = {"desafio": second["desafio"], "codigo": code, "nueva": replacement}
+        for _ in range(2):
+            wrong = confirmation | {"codigo": "999999" if code != "999999" else "000000"}
+            self.assertEqual(anonymous.post(verify, json=wrong).status_code, 401)
+        self.assertEqual(anonymous.post(verify, json=confirmation | {"nueva": "corta"}).status_code, 422)
+        self.assertEqual(self.success(active.get("/api/cuenta"))["id_usuario"], uid)
+
+        self.success(anonymous.post(verify, json=confirmation))
+        self.assertEqual(anonymous.get("/api/cuenta").status_code, 401)
+        self.assertEqual(active.get("/api/cuenta").status_code, 401)
+        self.assertEqual(anonymous.post(verify, json=confirmation).status_code, 409)
+        self.assertEqual(anonymous.post(verify, json=confirmation | {
+            "desafio": first["desafio"], "codigo": first_code}).status_code, 409)
+        self.assertEqual(anonymous.post(login, json={"correo": address, "contrasena": PASSWORD}).status_code, 401)
+        self.success(anonymous.post(login, json={"correo": address, "contrasena": replacement}))
+
     def test_input_validation(self):
         _, _, uid = self.new_user("Entradas", self.admin)
         org = self.create_org(self.admin, "Validación")

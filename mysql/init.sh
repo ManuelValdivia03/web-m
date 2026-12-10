@@ -25,4 +25,5 @@ GRANT SELECT, INSERT, DELETE ON webm.sesion_externa TO 'webm'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON webm.limite_solicitud TO 'webm'@'%';
 GRANT SELECT, INSERT, UPDATE ON webm.invitacion_membresia TO 'webm'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON webm.desafio_cuenta TO 'webm'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON webm.desafio_recuperacion TO 'webm'@'%';
 SQL

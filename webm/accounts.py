@@ -53,6 +53,13 @@ class Accounts:
     def otp_verifier(self, challenge, code):
         return hmac.digest(self.otp_key, b"WEBM-CUENTA-OTP:" + challenge + code.encode("ascii"), "sha256")
 
+    @staticmethod
+    def read_code(data):
+        challenge = token_hash(data.get("desafio"))
+        code = data.get("codigo")
+        require(isinstance(code, str) and re.fullmatch(r"[0-9]{6}", code), "Captura los seis dígitos del código.")
+        return challenge, code
+
     def issue_code(self, tx, purpose, address, credential, name=None, binding=None):
         token, code = opaque_token(), f"{secrets.randbelow(1_000_000):06d}"
         challenge = token_hash(token)
@@ -82,9 +89,7 @@ class Accounts:
                                       row["credencial_autenticacion"]]).encode("utf-8"))
 
     def verify_code(self, data, ip, user=None, session=None):
-        challenge = token_hash(data.get("desafio"))
-        code = data.get("codigo")
-        require(isinstance(code, str) and re.fullmatch(r"[0-9]{6}", code), "Captura los seis dígitos del código.")
+        challenge, code = self.read_code(data)
         throttle(self.db, f"verificar-cuenta:{ip}", 600, 40)
         purpose = "Registro" if user is None else "Contrasena"
         session_token = None
@@ -106,10 +111,7 @@ class Accounts:
                     user = tx.add("usuario", nombre=pending["nombre"], correo_electronico=pending["correo"],
                                   credencial_autenticacion=pending["credencial_nueva"])
                 else:
-                    tx.execute("UPDATE usuario SET credencial_autenticacion=? WHERE id_usuario=?",
-                               (pending["credencial_nueva"], user))
-                    tx.execute("UPDATE sesion_usuario SET fecha_revocacion=? WHERE id_usuario=? AND fecha_revocacion IS NULL",
-                               (now(), user))
+                    self.replace_password(tx, user, pending["credencial_nueva"])
                 tx.execute("DELETE FROM desafio_cuenta WHERE hash_desafio=?", (challenge,))
                 session_token = self.open_session(tx, user)
             else:
@@ -117,6 +119,51 @@ class Accounts:
                            (challenge,))
         require(session_token, "El código es incorrecto.", 401)
         return session_token
+
+    @staticmethod
+    def replace_password(tx, user, credential):
+        tx.execute("UPDATE usuario SET credencial_autenticacion=? WHERE id_usuario=?", (credential, user))
+        tx.execute("UPDATE sesion_usuario SET fecha_revocacion=? WHERE id_usuario=? AND fecha_revocacion IS NULL",
+                   (now(), user))
+
+    def request_recovery(self, data, ip):
+        throttle(self.db, f"recuperar:ip:{ip}", 600, 15)
+        address = email(data.get("correo"))
+        throttle(self.db, f"recuperar:correo:{address}", 600, 3)
+        token, code = opaque_token(), f"{secrets.randbelow(1_000_000):06d}"
+        challenge, instant = token_hash(token), now()
+        with self.db.transaction() as tx:
+            row = tx.one("SELECT * FROM usuario WHERE correo_electronico=?", address)
+            binding = self.password_binding(row["id_usuario"], None, row) if row else secrets.token_bytes(32)
+            tx.execute("DELETE FROM desafio_recuperacion WHERE fecha_expiracion<=?", (instant,))
+            tx.add("desafio_recuperacion", hash_desafio=challenge, correo=address, vinculacion=binding,
+                   verificador=self.otp_verifier(challenge, code),
+                   fecha_expiracion=instant + timedelta(minutes=self.otp_minutes))
+        message = (address, "Código para recuperar tu cuenta de Quorum",
+                   f"Tu código es {code}. Caduca en {self.otp_minutes} minutos.")
+        return token, message if row else None
+
+    def recover_password(self, data, ip):
+        challenge, code = self.read_code(data)
+        throttle(self.db, f"verificar-recuperacion:{ip}", 600, 40)
+        with self.db.transaction() as tx:
+            pending = tx.one("""SELECT * FROM desafio_recuperacion WHERE hash_desafio=?
+                               AND fecha_expiracion>? FOR UPDATE""", challenge, now())
+            require(pending and pending["intentos_fallidos"] < self.otp_attempts,
+                    "Código vencido o agotado. Solicita uno nuevo.", 409)
+            if hmac.compare_digest(pending["verificador"], self.otp_verifier(challenge, code)):
+                row = tx.one("SELECT * FROM usuario WHERE correo_electronico=? FOR UPDATE", pending["correo"])
+                require(row and pending["vinculacion"] == self.password_binding(row["id_usuario"], None, row),
+                        "Código vencido o agotado. Solicita uno nuevo.", 409)
+                password = checked_password(data.get("nueva"), row["nombre"], row["correo_electronico"])
+                require(not password_matches(password, row["credencial_autenticacion"]),
+                        "La contraseña nueva debe ser distinta.")
+                self.replace_password(tx, row["id_usuario"], new_password(password))
+                tx.execute("DELETE FROM desafio_recuperacion WHERE hash_desafio=?", (challenge,))
+                return
+            tx.execute("UPDATE desafio_recuperacion SET intentos_fallidos=intentos_fallidos+1 WHERE hash_desafio=?",
+                       (challenge,))
+        require(False, "El código es incorrecto.", 401)
 
     def login(self, data, ip):
         address = email(data.get("correo"))

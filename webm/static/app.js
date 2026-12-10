@@ -20,6 +20,47 @@ const passwordGuidance = () => 'Usa de ' + passwordMin + ' a ' + passwordMax + '
 
 const codeInput = '<label>Código de verificación<input name="codigo" required inputmode="numeric" ' +
   'pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>';
+const newPasswordFields = () =>
+  '<label>Nueva contraseña<input type="password" name="nueva" required autocomplete="new-password" aria-describedby="new-password-help"></label>' +
+  '<span id="new-password-help" class="muted micro">' + passwordGuidance() + '</span>' +
+  '<label>Confirma la nueva contraseña<input type="password" name="confirmacion" required autocomplete="new-password"></label>';
+
+function confirmedPassword(data) {
+  const password = data.get('nueva').normalize('NFC');
+  if (password !== data.get('confirmacion').normalize('NFC')) throw new Error('Las contraseñas nuevas no coinciden.');
+  return password;
+}
+
+function resetPassword(invitation, address = '') {
+  authLayout('Recuperar contraseña', 'Escribe el correo asociado a tu cuenta.',
+    '<form class="stack"><label>Correo electrónico<input name="correo" type="email" required maxlength="254" ' +
+    'autocomplete="email" value="' + esc(address || invitation?.correo || '') + '"></label>' +
+    '<p class="error" role="alert"></p><button class="primary" type="submit">Enviar código</button></form>' +
+    '<button class="text-button" id="back-to-login">Volver a iniciar sesión</button>');
+  document.querySelector('#back-to-login').onclick = () => loginScreen(false, invitation);
+  formHandler(app.querySelector('form'), async data => {
+    const correo = data.get('correo');
+    const result = await api('/cuenta/recuperacion', {method:'POST', data:{correo}});
+    verifyRecovery(result.desafio, invitation, correo);
+  });
+}
+
+function verifyRecovery(challenge, invitation, address) {
+  authLayout('Restablecer contraseña', 'Si existe una cuenta con ese correo, recibirás un código de seis dígitos.',
+    '<form class="stack">' + codeInput + newPasswordFields() +
+    '<p class="error" role="alert"></p><button class="primary" type="submit">Restablecer contraseña</button></form>' +
+    '<div class="row space small">' + mailLink() +
+    '<button class="text-button" id="retry-recovery">Solicitar otro código</button></div>');
+  document.querySelector('#retry-recovery').onclick = () => resetPassword(invitation, address);
+  const form = app.querySelector('form');
+  form.elements.codigo.focus();
+  formHandler(form, async data => {
+    await api('/cuenta/recuperacion/verificar', {method:'POST',
+      data:{desafio:challenge, codigo:data.get('codigo'), nueva:confirmedPassword(data)}});
+    loginScreen(false, invitation);
+    toast('Contraseña restablecida. Ya puedes iniciar sesión.');
+  });
+}
 
 function verifyRegistration(address, challenge, invitation) {
   authLayout('Verifica tu cuenta', 'Enviamos un código de seis dígitos a ' + address + '.',
@@ -49,10 +90,16 @@ function loginScreen(register = false, invitation = null) {
       '<span id="registration-password-help" class="muted micro">' + passwordGuidance() + '</span>' :
       'autocomplete="current-password"></label>') +
     '<p class="error" role="alert"></p><button class="primary" type="submit">' +
-    (register ? 'Enviar código' : 'Entrar') + '</button></form><div class="row space small" style="margin-top:1rem">' +
+    (register ? 'Enviar código' : 'Entrar') + '</button></form>' +
+    (register ? '' : '<button class="text-button" id="forgot-password">¿Olvidaste tu contraseña?</button>') +
+    '<div class="row space small" style="margin-top:1rem">' +
     '<span class="help">' + (register ? '¿Ya tienes cuenta?' : '¿Primera vez en Quorum?') +
     '</span><button class="text-button" id="toggle-auth">' + (register ? 'Inicia sesión' : 'Crear cuenta') + '</button></div>');
   document.querySelector('#toggle-auth').onclick = () => loginScreen(!register, invitation);
+  if (!register) {
+    document.querySelector('#forgot-password').onclick =
+      () => resetPassword(invitation, app.querySelector('input[name=correo]').value);
+  }
   formHandler(app.querySelector('form'), async data => {
     const result = await api('/cuenta/' + (register ? 'registro' : 'sesion'),
       {method:'POST', data:Object.fromEntries(data)});
@@ -249,9 +296,7 @@ function profile(target) {
     '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Guardar cambios</button></div></form></section>' +
     '<section class="card" style="max-width:580px"><h2>Cambiar contraseña</h2><form id="change-password" class="stack">' +
     '<label>Contraseña actual<input type="password" name="actual" required autocomplete="current-password"></label>' +
-    '<label>Nueva contraseña<input type="password" name="nueva" required autocomplete="new-password" aria-describedby="new-password-help"></label>' +
-    '<span id="new-password-help" class="muted micro">' + passwordGuidance() + '</span>' +
-    '<label>Confirma la nueva contraseña<input type="password" name="confirmacion" required autocomplete="new-password"></label>' +
+    newPasswordFields() +
     '<p class="error" role="alert"></p><div class="row end"><button class="primary" type="submit">Enviar código</button></div></form></section>';
   if (orgData()?.rol === 'Miembro') {
     target.insertAdjacentHTML('beforeend', '<section class="card row space" style="max-width:580px"><div><h2>Organización activa</h2>' +
@@ -272,8 +317,7 @@ function profile(target) {
   const changePassword = target.querySelector('#change-password');
   formHandler(changePassword, async form => {
     const actual = form.get('actual');
-    const nueva = form.get('nueva').normalize('NFC');
-    if (nueva !== form.get('confirmacion').normalize('NFC')) throw new Error('Las contraseñas nuevas no coinciden.');
+    const nueva = confirmedPassword(form);
     const result = await api('/cuenta/contrasena/codigo', {method:'POST', data:{actual,nueva}});
     changePassword.reset();
     modal('Verifica el cambio de contraseña',

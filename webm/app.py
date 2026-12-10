@@ -9,7 +9,7 @@ from smtplib import SMTPResponseException
 from typing import Annotated
 from urllib.parse import unquote
 
-from fastapi import FastAPI, Path, Query, Request, Response
+from fastapi import BackgroundTasks, FastAPI, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
@@ -55,6 +55,7 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
                 with db.transaction(write=False) as tx:
                     tx.one("SELECT id_usuario FROM usuario LIMIT 1")
                     tx.one("SELECT hash_desafio FROM desafio_cuenta LIMIT 1")
+                    tx.one("SELECT hash_desafio FROM desafio_recuperacion LIMIT 1")
             await run_in_threadpool(verify_database)
         try:
             yield
@@ -212,6 +213,18 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     @app.post("/api/cuenta/sesion")
     def login(request: Request, response: Response, data: dict):
         cookie(response, "webm_sesion", accounts.login(data, ip(request)), 43200)
+        return {"ok": True}
+
+    @app.post("/api/cuenta/recuperacion")
+    def request_recovery(request: Request, data: dict, tasks: BackgroundTasks):
+        token, message = accounts.request_recovery(data, ip(request))
+        if message:
+            tasks.add_task(send_notification, message)
+        return {"desafio": token}
+
+    @app.post("/api/cuenta/recuperacion/verificar")
+    def recover_password(request: Request, data: dict):
+        accounts.recover_password(data, ip(request))
         return {"ok": True}
 
     @app.post("/api/cuenta/salir")
