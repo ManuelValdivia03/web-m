@@ -153,3 +153,17 @@ export WEBM_URL=http://127.0.0.1:8000
 export SMTP_HOST=127.0.0.1 SMTP_PORT=1025 SMTP_MODE=plain
 python -m uvicorn webm.app:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
 ```
+
+### Reportes de firmas
+
+En **Reportes**, selecciona un usuario firmante y el rango **Desde / Hasta**.
+El sistema consulta las firmas confirmadas dentro de la organización y muestra
+la fecha de firma, el contrato y su estado actual. Usa **Imprimir / Guardar PDF**
+para obtener una hoja A4 o guardarla como PDF desde el navegador.
+
+El administrador consulta todos los firmantes de su organización; el gestor,
+solo los contratos bajo su responsabilidad; el miembro, solo sus propias firmas.
+Los firmantes externos sin cuenta no aparecen como usuarios seleccionables.
+Se utiliza la fecha de confirmación de firma en UTC, sin modificar los contratos
+ni sus registros de auditoría. Un contrato firmado que posteriormente se rechaza
+o cancela permanece en el reporte como firma histórica.

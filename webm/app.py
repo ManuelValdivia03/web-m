@@ -23,6 +23,7 @@ from .documents import Documents
 from .domain import MAX_ID, RuleError, clean, require
 from .passwords import MAX_LENGTH, MIN_LENGTH
 from .pdf import MAX_PDF, PdfSigner
+from .reports import Reports
 
 ROOT = FilePath(__file__).parent
 log = logging.getLogger("webm")
@@ -30,6 +31,7 @@ ResourceId = Annotated[int, Path(ge=1, le=MAX_ID)]
 PageNumber = Annotated[int, Query(ge=1, le=250)]
 AuditSequence = Annotated[int, Query(ge=1, le=MAX_ID)]
 AuditHash = Annotated[str, Query(pattern=r"^[a-fA-F0-9]{64}$")]
+SignerId = Annotated[int, Query(ge=1, le=MAX_ID)]
 
 
 def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
@@ -45,6 +47,7 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     pdf = pdf or Documents(PdfSigner(os.environ["WEBM_CERT_KEY"], os.environ["WEBM_CERT"],
                                     (os.getenv("WEBM_CERT_PASSWORD") or "").encode() or None))
     accounts, contracts = Accounts(db, mailer, otp_key), Contracts(db, vault, pdf, mailer, otp_key)
+    reports = Reports(db)
 
     @asynccontextmanager
     async def lifespan(_):
@@ -286,6 +289,14 @@ def create_app(db=None, mailer=None, pdf=None, vault=None, otp_key=None):
     @app.get("/api/organizaciones/{org}/contratos")
     def list_contracts(request: Request, org: ResourceId):
         return contracts.list(org, identity(request))
+
+    @app.get("/api/organizaciones/{org}/reportes/firmantes")
+    def report_signers(request: Request, org: ResourceId):
+        return reports.signers(org, identity(request))
+
+    @app.get("/api/organizaciones/{org}/reportes/firmas")
+    def signed_report(request: Request, org: ResourceId, usuario: SignerId, desde: str, hasta: str):
+        return reports.signed(org, identity(request), usuario, desde, hasta)
 
     @app.post("/api/organizaciones/{org}/contratos")
     async def create_contract(request: Request, org: ResourceId):

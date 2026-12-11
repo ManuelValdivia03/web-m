@@ -446,5 +446,56 @@ class Workflow(unittest.TestCase):
                               e["tipo_evento"]=="FirmaConfirmada"]),1)
 
 
+
+    def test_reports_signed_by_user_dates_permissions_and_print_data(self):
+        self.new_user("AdminReport", self.admin)
+        member, address, member_id = self.new_user("FirmanteReporte")
+        manager, manager_address, manager_id = self.new_user("GestorReporte")
+        foreign, _, _ = self.new_user("SinAccesoReporte")
+        org = self.create_org(self.admin, "Reportes internos")
+        other_org = self.create_org(foreign, "Organización ajena")
+        for client, mail, role in [(member, address, "Miembro"),
+                                   (manager, manager_address, "GestorContratos")]:
+            self.success(self.admin.post(f"{ROUTES}/{org}/invitaciones",
+                                         json={"correo":mail,"rol":role}))
+            self.success(client.post("/api/membresia/aceptar",
+                                     json={"token":self.mail.latest_token(mail)}))
+
+        first = self.upload(org)
+        second = self.upload(org)
+        first_path = f"{ROUTES}/{org}/contratos/{first}"
+        second_path = f"{ROUTES}/{org}/contratos/{second}"
+        self.success(self.admin.post(second_path + "/acciones/reasignar",
+                                     json={"id_usuario":manager_id}))
+        for path in (first_path, second_path):
+            self.configure(path, [dict(clave="1", tipo_participante="Interno",
+                                       id_usuario=member_id)])
+            self.success(member.post(path + "/firmar",
+                                     json={"confirmado":True,"trazos":STROKES}))
+        today = now().date()
+        params = {"usuario":member_id, "desde":(today-timedelta(days=1)).isoformat(),
+                  "hasta":today.isoformat()}
+        base = f"{ROUTES}/{org}/reportes"
+        signers = self.success(self.admin.get(base + "/firmantes"))
+        self.assertIn(member_id, [person["id_usuario"] for person in signers])
+        result = self.success(self.admin.get(base + "/firmas", params=params))
+        self.assertEqual(result["total"], 2)
+        self.assertEqual({item["id_contrato"] for item in result["contratos"]}, {first, second})
+        self.assertTrue(all(item["fecha_firma"].endswith("Z") for item in result["contratos"]))
+        self.assertEqual(self.success(manager.get(base + "/firmas", params=params))["total"], 1)
+        self.assertEqual(self.success(member.get(base + "/firmas", params=params))["total"], 2)
+        self.assertEqual(member.get(base + "/firmas", params=params | {
+            "usuario":manager_id}).status_code, 404)
+        self.assertEqual(foreign.get(base + "/firmantes").status_code, 404)
+        self.assertEqual(foreign.get(f"{ROUTES}/{other_org}/reportes/firmas",
+                                     params=params).status_code, 404)
+        self.assertEqual(self.admin.get(base + "/firmas", params=params | {
+            "desde":"2026-02-30"}).status_code, 422)
+        self.assertEqual(self.admin.get(base + "/firmas", params=params | {
+            "desde":(today+timedelta(days=1)).isoformat()}).status_code, 422)
+        later = (today+timedelta(days=1)).isoformat()
+        self.assertEqual(self.success(self.admin.get(base + "/firmas", params={
+            "usuario":member_id,"desde":later,"hasta":later}))["total"], 0)
+
 if __name__ == "__main__":
     unittest.main()

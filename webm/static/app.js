@@ -1,5 +1,6 @@
 import {activeStates, api, app, authLayout, date, empty, esc, formHandler, labels, logo, mailFeedback, mailLink, modal, options, roles, setMailMode, status, toast} from './ui.js';
 import {renderContract} from './contract-ui.js';
+import {renderReports} from './reports.js';
 
 let user, organizations = [], selectedOrg = Number(localStorage.getItem('webm-org')), view = 'inicio';
 let passwordMin = 15, passwordMax = 128;
@@ -14,6 +15,7 @@ const orgApi = () => '/organizaciones/' + selectedOrg;
 const navItems = [
   ['inicio', 'Inicio'],
   ['contratos', 'Contratos'],
+  ['reportes', 'Reportes'],
   ['equipo', 'Integrantes'],
   ['perfil', 'Mi perfil'],
 ];
@@ -381,6 +383,7 @@ async function showWorkspace(stateFilter = '') {
   target.innerHTML = '<p class="help" role="status">Cargando…</p>';
   try {
     if (view === 'equipo') return await team(target);
+    if (view === 'reportes') return await renderReports(target, {base:orgApi(), organization:orgData().nombre});
     if (contract) {
       return await renderContract(target, {
         base:'/organizaciones/' + contract.org + '/contratos/' + contract.id,

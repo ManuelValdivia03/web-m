@@ -303,3 +303,42 @@ button.field-overlay:hover, .field-overlay.selected { background: #f1d8a9; }
   .sign-main { padding: 2.3rem 1rem; }
   .table-wrap table { min-width: 410px; }
 }
+
+/* Reportes de firmas */
+.report-filters { display: grid; grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(140px, 1fr)) auto; gap: .85rem; align-items: end; }
+.report-filters button { margin-bottom: 1px; }
+.report-controls .help { margin-top: .9rem; }
+.report-actions { margin: .85rem 0; }
+.report-document { padding: clamp(1.2rem, 3.5vw, 2.4rem); }
+.report-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: start; border-bottom: 1px solid var(--line); padding-bottom: 1.3rem; }
+.report-heading h2 { font-size: clamp(1.55rem, 3vw, 2rem); margin: .32rem 0; }
+.report-eyebrow { font-size: .72rem; letter-spacing: .14em; font-weight: 750; color: var(--accent); }
+.report-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 2rem; margin: 1.4rem 0; }
+.report-summary dt { font-size: .79rem; color: var(--sub); margin-bottom: .2rem; }
+.report-summary dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
+.report-code { display: block; font-size: .77rem; color: var(--sub); margin-top: .22rem; }
+.report-table { width: 100%; }
+.report-footnote { font-size: .78rem; color: var(--sub); padding-top: 1.2rem; }
+@media (max-width: 850px) { .report-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .report-filters label:first-child { grid-column: 1 / -1; } }
+@media (max-width: 510px) { .report-filters, .report-summary { grid-template-columns: 1fr; } .report-filters label:first-child { grid-column: auto; } .report-heading { display: block; } }
+@media print {
+  @page { size: A4 portrait; margin: 15mm; }
+  body:has(.report-document) { background: white; color: #111; }
+  body:has(.report-document) .shell { display: block; min-height: 0; }
+  body:has(.report-document) .sidebar,
+  body:has(.report-document) .topbar,
+  body:has(.report-document) .page-header,
+  body:has(.report-document) .report-controls,
+  body:has(.report-document) .report-actions,
+  body:has(.report-document) #toast,
+  body:has(.report-document) dialog { display: none !important; }
+  body:has(.report-document) .workspace-panel,
+  body:has(.report-document) .content { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  body:has(.report-document) .report-document { display: block; padding: 0; border: 0; box-shadow: none; background: white; }
+  body:has(.report-document) .report-heading,
+  body:has(.report-document) .report-summary { break-inside: avoid; }
+  body:has(.report-document) .report-table thead { display: table-header-group; }
+  body:has(.report-document) .report-table tr { break-inside: avoid; }
+  body:has(.report-document) .report-table a { color: #111; text-decoration: none; }
+  body:has(.report-document) .report-document .status { color: #111; background: transparent; border: 0; padding: 0; }
+}
