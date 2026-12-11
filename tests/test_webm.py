@@ -291,6 +291,10 @@ class Workflow(unittest.TestCase):
             dict(clave="1",tipo_participante="Interno",id_usuario=uid),
             dict(clave="2",tipo_participante="Externo",nombre="Firmante externo",correo_electronico=guest_address),
         ])
+        listing = f"{ROUTES}/{org}/contratos"
+        self.assertEqual(outsider.get(listing).status_code, 404)
+        self.assertFalse(self.success(self.admin.get(listing))[0]["es_mi_turno"])
+        self.assertTrue(self.success(member.get(listing))[0]["es_mi_turno"])
         self.assertEqual(self.admin.post(path + "/firmar",json={"confirmado":True,"trazos":STROKES}).status_code, 403)
         self.assertEqual(member.post(path + "/acciones/cancelar",json={"confirmado":True}).status_code, 403)
         self.assertEqual(self.admin.put(path, json={"titulo":"Cambio","participantes":[],"campos":[]}).status_code, 409)
@@ -304,6 +308,7 @@ class Workflow(unittest.TestCase):
             return client.post(path + "/firmar",json={"confirmado":True,"trazos":STROKES}).status_code
         with ThreadPoolExecutor(2) as team:
             self.assertEqual(sorted(team.map(try_sign, range(2))), [200,403])
+        self.assertFalse(self.success(member.get(listing))[0]["es_mi_turno"])
         first = self.mail.latest_token(guest_address)
         self.success(self.admin.post(path + "/acciones/reenviar", json={}))
         guest = self.authenticate_guest(guest_address, check_retry=True)

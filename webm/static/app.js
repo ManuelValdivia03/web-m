@@ -1,16 +1,18 @@
 import {activeStates, api, app, authLayout, date, empty, esc, formHandler, labels, logo, mailFeedback, mailLink, modal, options, roles, setMailMode, status, toast} from './ui.js';
 import {renderContract} from './contract-ui.js';
 
-let user, organizations = [], selectedOrg = Number(localStorage.getItem('webm-org')), view = 'contratos';
+let user, organizations = [], selectedOrg = Number(localStorage.getItem('webm-org')), view = 'inicio';
 let passwordMin = 15, passwordMax = 128;
 const initial = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
 let contract = initial ? {org:Number(initial[1]), id:Number(initial[2])} : null;
+if (contract) view = 'contratos';
 let membershipToken = location.pathname === '/invitacion' ? location.hash.slice(1) : '';
 
 const orgData = () => organizations.find(org => org.id_organizacion === selectedOrg);
 const canCreate = () => ['Administrador','GestorContratos'].includes(orgData()?.rol);
 const orgApi = () => '/organizaciones/' + selectedOrg;
 const navItems = [
+  ['inicio', 'Inicio'],
   ['contratos', 'Contratos'],
   ['equipo', 'Integrantes'],
   ['perfil', 'Mi perfil'],
@@ -120,11 +122,12 @@ function openContract(org, id) {
   history.pushState(null, '', '/contratos/' + org + '/' + id);
   return operation(showWorkspace);
 }
-function goto(next) {
+function goto(next, stateFilter = '') {
   contract = null;
   view = next;
-  if (location.pathname !== '/') history.pushState(null, '', '/');
-  return showWorkspace();
+  if (location.pathname !== '/') history.pushState({view:next}, '', '/');
+  else history.replaceState({view:next}, '', '/');
+  return showWorkspace(stateFilter);
 }
 async function operation(fn) {
   try { await fn(); }
@@ -136,7 +139,7 @@ function createOrganization() {
     '<button class="primary" type="submit">Crear organización</button>', async data => {
       const result = await api('/organizaciones', {method:'POST', data:Object.fromEntries(data)});
       await refreshOrganizations(result.id_organizacion);
-      await goto('contratos');
+      await goto('inicio');
       toast('Organización creada.');
     });
 }
@@ -173,19 +176,49 @@ function shell() {
   document.querySelector('#org-switch').onchange = event => {
     selectedOrg = Number(event.target.value);
     localStorage.setItem('webm-org', selectedOrg);
-    operation(() => goto('contratos'));
+    operation(() => goto(contract ? 'contratos' : view));
   };
   app.querySelectorAll('[data-nav]').forEach(button => { button.onclick = () => operation(() => goto(button.dataset.nav)); });
   document.querySelector('#sign-out').onclick = () => operation(async () => {
     await api('/cuenta/salir', {method:'POST'});
     user = null;
     contract = null;
+    view = 'inicio';
     history.replaceState(null, '', '/');
     loginScreen();
   });
   return document.querySelector('#workspace');
 }
 function dashboard(target, contracts) {
+  const org = selectedOrg;
+  const pending = contracts.filter(c => c.es_mi_turno);
+  const metrics = [
+    ['', 'Contratos', contracts.length],
+    ['en-firma', 'En firma', contracts.filter(c => activeStates.has(c.estado)).length],
+    ['Completado', 'Completados', contracts.filter(c => c.estado === 'Completado').length],
+    ['Borrador', 'Borradores', contracts.filter(c => c.estado === 'Borrador').length],
+  ];
+  const items = rows => '<ul class="summary-list">' + rows.slice(0, 5).map(c =>
+    '<li><a class="link-button" href="/contratos/' + org + '/' + c.id_contrato + '">' +
+    esc(c.titulo) + '</a>' + status(c.estado) + '</li>').join('') + '</ul>';
+  target.innerHTML = '<header class="page-header"><div><h1>Inicio</h1><p>Resumen de ' + esc(orgData().nombre) +
+    '</p></div>' + (canCreate() ? '<button class="primary" id="new-contract">＋ Nuevo contrato</button>' : '') + '</header>' +
+    '<div class="summary-metrics">' + metrics.map(([value, label, count]) =>
+      '<button class="card summary-metric" type="button" data-summary-filter="' + value + '"><span>' +
+      label + '</span><strong>' + count + '</strong></button>').join('') + '</div>' +
+    '<div class="summary-panels"><section class="card"><h2>Firmas que requieren tu acción</h2>' +
+    (pending.length ? items(pending) : '<p class="help">No tienes turnos de firma pendientes.</p>') +
+    (pending.length > 5 ? '<button class="text-button" data-summary-filter="mi-turno">Ver mis turnos</button>' : '') +
+    '</section><section class="card"><h2>Contratos recientes</h2>' +
+    (contracts.length ? items(contracts) : '<p class="help">Aquí aparecerán los contratos que puedas consultar.</p>') +
+    '</section></div>';
+  const create = target.querySelector('#new-contract');
+  if (create) create.onclick = createContract;
+  target.querySelectorAll('[data-summary-filter]').forEach(button => {
+    button.onclick = () => operation(() => goto('contratos', button.dataset.summaryFilter));
+  });
+}
+function contractList(target, contracts, initialFilter = '') {
   const org = selectedOrg;
   const filters = [
     ['', 'Todos', contracts.length],
@@ -201,7 +234,8 @@ function dashboard(target, contracts) {
       '" aria-pressed="' + (value === '') + '">' + title + '<span>' + count + '</span></button>').join('') +
     '</div><div class="toolbar"><input id="search" type="search" aria-label="Buscar contratos" placeholder="Buscar por nombre o ID…">' +
     '<select id="state-filter" aria-label="Filtrar por estado">' +
-    options([['','Todos los estados'], ['en-firma','En firma'], ...states.map(x => [x,labels[x]])]) +
+    options([['','Todos los estados'], ['en-firma','En firma'], ['mi-turno','Mi turno de firma'],
+      ...states.map(x => [x,labels[x]])], initialFilter) +
     '</select></div><div id="contract-list"></div></section>';
   const create = target.querySelector('#new-contract');
   if (create) create.onclick = createContract;
@@ -212,7 +246,12 @@ function dashboard(target, contracts) {
     target.querySelectorAll('[data-quick-filter]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.quickFilter === state));
     });
-    const subset = contracts.filter(c => (!state || (state === 'en-firma' ? activeStates.has(c.estado) : state === c.estado)) &&
+    const matchesState = c => {
+      if (state === 'mi-turno') return c.es_mi_turno;
+      if (state === 'en-firma') return activeStates.has(c.estado);
+      return !state || state === c.estado;
+    };
+    const subset = contracts.filter(c => matchesState(c) &&
       (!query || c.titulo.toLocaleLowerCase('es-MX').includes(query) || String(c.id_contrato) === query));
     if (!subset.length) {
       list.innerHTML = empty(contracts.length ? 'Sin resultados' : 'Aún no hay contratos',
@@ -329,7 +368,7 @@ function profile(target) {
   });
 }
 
-async function showWorkspace() {
+async function showWorkspace(stateFilter = '') {
   const target = shell();
   if (view === 'perfil') return profile(target);
   if (!selectedOrg) {
@@ -349,7 +388,11 @@ async function showWorkspace() {
         goBack:() => goto('contratos'), open:id => openContract(contract.org,id),
       });
     }
-    dashboard(target, await api(orgApi() + '/contratos'));
+    const currentView = view;
+    const contracts = await api(orgApi() + '/contratos');
+    if (!target.isConnected) return;
+    if (currentView === 'inicio') dashboard(target, contracts);
+    else contractList(target, contracts, stateFilter);
   } catch (error) {
     if (error.status === 401) { loginScreen(); return; }
     target.innerHTML = '<section class="card">' + empty('No se pudo abrir esta vista', error.message,
@@ -460,11 +503,12 @@ async function init() {
     if (error.status !== 401) toast(error.message, true);
   }
 }
-window.addEventListener('popstate', () => {
+window.addEventListener('popstate', event => {
   if (location.pathname === '/externo') return operation(externalScreen);
   const match = location.pathname.match(/^\/contratos\/(\d+)\/(\d+)$/);
   contract = match ? {org:Number(match[1]), id:Number(match[2])} : null;
   if (contract) { selectedOrg = contract.org; view = 'contratos'; }
+  else view = event.state?.view || 'inicio';
   if (user) operation(showWorkspace);
 });
 api('/aplicacion').then(settings => {

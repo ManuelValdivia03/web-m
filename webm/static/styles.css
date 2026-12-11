@@ -132,6 +132,19 @@ dialog .small { margin-bottom: .35rem; }
 .card + .card { margin-top: .9rem; }
 .card-head { margin-bottom: 1rem; }
 .card-head p { margin-top: .4rem; }
+.summary-metrics, .summary-panels { display: grid; gap: .85rem; }
+.summary-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); margin-bottom: .9rem; }
+.summary-panels { grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); align-items: start; }
+.summary-metrics .card, .summary-panels .card { margin: 0; }
+.summary-metric { display: grid; justify-items: start; gap: .35rem; text-align: left; color: var(--ink); }
+.summary-metric:hover { background: #edf0e5; border-color: var(--accent); }
+.summary-metric span { color: var(--sub); }
+.summary-metric strong { font: 2rem var(--display); font-variant-numeric: tabular-nums; }
+.summary-panels h2 { margin-bottom: .65rem; }
+.summary-list { margin: 0; padding: 0; list-style: none; }
+.summary-list li { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .55rem 0; }
+.summary-list li + li { border-top: 1px solid var(--line); }
+.summary-list a { min-width: 0; overflow-wrap: anywhere; }
 .ledger { padding: 0; overflow: hidden; }
 .ledger-tabs { display: flex; gap: .15rem; padding: 0 1.05rem; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .ledger-tabs button {

@@ -74,10 +74,16 @@ class Contracts:
     def list(self, org, user):
         with self.db.transaction(write=False) as tx:
             role = role_in(tx, org, user)
-            rows = tx.all("""SELECT c.* FROM contrato c WHERE c.id_organizacion=? AND
+            rows = tx.all("""SELECT c.*,
+                CASE WHEN c.estado IN ('PendienteFirma','EnProceso') AND ? = (
+                    SELECT turno.id_usuario FROM participante_firma turno
+                    WHERE turno.id_contrato=c.id_contrato AND turno.estado_participacion='Pendiente'
+                    ORDER BY turno.orden_firma LIMIT 1
+                ) THEN 1 ELSE 0 END AS es_mi_turno
+                FROM contrato c WHERE c.id_organizacion=? AND
                 (?='Administrador' OR (?='GestorContratos' AND c.id_responsable=?) OR EXISTS (
                     SELECT 1 FROM participante_firma p WHERE p.id_contrato=c.id_contrato AND p.id_usuario=?))
-                ORDER BY c.id_contrato DESC""", org, role, role, user, user)
+                ORDER BY c.id_contrato DESC""", user, org, role, role, user, user)
             return [self.summary(r) for r in rows]
 
     @staticmethod
